@@ -8,297 +8,478 @@
 :root { --bg:#0b0c0e; --accent:#5cd3c6; --hi:#7fe3d8; --ink:#f4f5f6; --dim:#9b9ca3; --danger:#e5484d; --ink2:#0b1f1d; --card:#1e1f23; --stroke:#2a2b30; }
 html, body { margin:0; background:#000; }
 #stage { position:relative; width:1080px; height:1920px; overflow:hidden; background:var(--bg); font-family:'Cairo', sans-serif; color:var(--ink); }
-.a { position:absolute; left:540px; top:960px; width:max-content; will-change:transform,opacity; white-space:nowrap; }
-.full { position:absolute; inset:0; }
-.ar { direction:rtl; unicode-bidi:isolate; font-weight:900; }
-.en { direction:ltr; unicode-bidi:isolate; font-weight:700; letter-spacing:.5px; }
-.tag { background:var(--card); border:2px solid #3a2224; border-radius:22px; padding:22px 34px; display:flex; flex-direction:column; align-items:center; gap:2px; box-shadow:0 30px 60px rgba(0,0,0,.55); }
-.tag .en { color:var(--danger); font-size:58px; font-weight:900; line-height:1.1; }
-.tag .ar { color:var(--ink); font-size:34px; font-weight:700; line-height:1.3; }
-.chip { display:flex; align-items:center; gap:18px; padding:16px 34px; border-radius:999px; background:rgba(92,211,198,.12); border:2px solid rgba(92,211,198,.55); }
-.chip .ar { font-size:40px; font-weight:800; }
-.chip .en { font-size:30px; color:var(--hi); font-weight:600; }
-.tool { display:flex; flex-direction:column; align-items:center; padding:20px 30px; border-radius:26px; background:rgba(22,23,26,.92); border:2px solid rgba(92,211,198,.6); box-shadow:0 20px 50px rgba(0,0,0,.5); }
-.tool .ar { font-size:44px; line-height:1.25; }
-.tool .en { font-size:26px; color:var(--hi); }
-.phone { width:600px; height:1066px; border-radius:64px; overflow:hidden; border:10px solid #1b1c20; box-shadow:0 0 0 2px #3a3b41, 0 60px 120px rgba(0,0,0,.7); background:#000; }
-.phone img { width:100%; height:100%; object-fit:cover; display:block; }
-.ttl { z-index:5; display:flex; flex-direction:column; align-items:center; gap:0; }
-.ttl .n { font-size:30px; color:var(--accent); font-weight:800; letter-spacing:6px; direction:ltr; }
-.ttl .ar { font-size:84px; line-height:1.2; }
-.ttl .en { font-size:44px; color:var(--dim); }
-.cap { display:flex; gap:14px; direction:rtl; font-weight:900; font-size:64px; }
-.cap span { padding:2px 16px; border-radius:14px; }
-.cnt { display:flex; flex-direction:column; align-items:center; width:430px; padding:30px 0; border-radius:30px; background:rgba(22,23,26,.88); border:2px solid var(--stroke); }
-.cnt b { font-size:150px; line-height:1; color:var(--accent); font-weight:900; direction:ltr; font-variant-numeric:tabular-nums; }
-.cnt .ar { font-size:46px; } .cnt .en { font-size:28px; color:var(--dim); }
-.pill { display:flex; align-items:center; gap:16px; padding:18px 40px; border-radius:999px; font-size:44px; font-weight:800; direction:ltr; }
+.full { position:absolute; left:0; top:0; width:1080px; height:1920px; }
+/* safe zone for Reels/TikTok: y 250..1570 */
+.scene { position:absolute; left:0; top:250px; width:1080px; height:1320px; display:flex; flex-direction:column; align-items:center; justify-content:center; visibility:hidden; }
+.scene.top { justify-content:flex-start; padding-top:30px; box-sizing:border-box; }
+/* typography system: Arabic line on top, English line beneath, fixed gaps */
+.pair { display:flex; flex-direction:column; align-items:center; }
+.row { display:flex; flex-wrap:nowrap; white-space:nowrap; }
+.row.ar { direction:rtl; gap:.24em; line-height:1.35; font-weight:900; }
+.row.en { direction:ltr; gap:.26em; line-height:1.2; font-weight:700; }
+.m { display:inline-block; overflow:hidden; padding:.08em .06em .16em; margin:-.08em -.06em -.16em; }
+.nm { display:inline-block; }
+.w { display:inline-block; }
+.h1 .ar { font-size:132px; } .h1 .en { font-size:52px; color:var(--dim); margin-top:14px; }
+.h2 .num { font-size:28px; letter-spacing:8px; color:var(--accent); font-weight:800; direction:ltr; margin-bottom:6px; }
+.h2 .ar { font-size:80px; } .h2 .en { font-size:36px; color:var(--dim); margin-top:10px; }
+.tag { box-sizing:border-box; width:420px; height:150px; border-radius:24px; background:var(--card); border:2px solid #5a2a2d; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; }
+.tag .t-en { direction:ltr; font-size:46px; font-weight:900; color:var(--danger); line-height:1.1; }
+.tag .t-ar { direction:rtl; font-size:30px; font-weight:700; line-height:1.3; }
+.chip { box-sizing:border-box; width:620px; height:112px; border-radius:30px; background:rgba(92,211,198,.10); border:2px solid rgba(92,211,198,.55); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; }
+.chip .c-ar { direction:rtl; font-size:40px; font-weight:800; line-height:1.3; }
+.chip .c-en { direction:ltr; font-size:24px; font-weight:600; color:var(--hi); line-height:1.2; }
+.tool { box-sizing:border-box; width:330px; height:118px; border-radius:26px; background:rgba(22,23,26,.94); border:2px solid rgba(92,211,198,.6); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; position:absolute; }
+.tool .c-ar { direction:rtl; font-size:38px; font-weight:900; line-height:1.3; }
+.tool .c-en { direction:ltr; font-size:23px; font-weight:600; color:var(--hi); }
+.phone { position:relative; border-radius:58px; border:10px solid #1b1c20; box-shadow:0 0 0 2px #3a3b41, 0 60px 120px rgba(0,0,0,.7); background:#000; }
+.screen { position:absolute; inset:0; border-radius:48px; overflow:hidden; }
+.screen img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.pill { display:flex; align-items:center; justify-content:center; gap:14px; border-radius:999px; font-weight:800; direction:ltr; box-sizing:border-box; }
+.lbl { display:flex; flex-direction:column; align-items:center; gap:2px; }
+.lbl .ar { direction:rtl; font-size:40px; font-weight:900; line-height:1.3; }
+.lbl .en { direction:ltr; font-size:24px; font-weight:600; }
+#shuttle { position:absolute; left:0; top:0; overflow:hidden; visibility:hidden; box-sizing:border-box; }
+#shuttle > div { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
 </style>
 </head>
 <body>
 <div id="stage">
-  <div id="bgGlow" class="full"></div>
-  <div id="bgPat" class="full" style="background:url(assets/pattern.svg) 0 0/260px 260px; opacity:.05"></div>
-  <div id="layers" class="full"></div>
-  <div id="flash" class="full" style="background:var(--accent);opacity:0"></div>
-  <div id="slash" class="a" style="width:2600px;height:900px;background:var(--accent);transform-origin:center"></div>
-  <div id="vig" class="full" style="background:radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,.55) 100%);pointer-events:none"></div>
-  <svg class="full" style="opacity:.07;mix-blend-mode:overlay;pointer-events:none" width="1080" height="1920"><filter id="g"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="3"/></filter><rect width="100%" height="100%" filter="url(#g)"/></svg>
+  <div id="pat" class="full" style="background:url(assets/pattern.svg) 0 0/260px 260px; opacity:0"></div>
+  <div id="tint" class="full"></div>
+  <div id="scenes" class="full"></div>
+  <div id="fx" class="full"></div>
+  <div id="vig" class="full" style="background:radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,.5) 100%)"></div>
+  <svg class="full" style="opacity:.06;mix-blend-mode:overlay" width="1080" height="1920"><filter id="g"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="3"/></filter><rect width="100%" height="100%" filter="url(#g)"/></svg>
 </div>
 <script>
-const L = document.getElementById('layers');
+/* ===== math ===== */
 const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const P = (t, a, b) => cl((t - a) / (b - a));
 const lerp = (a, b, k) => a + (b - a) * k;
 const eo = x => 1 - Math.pow(1 - x, 3);
 const ex = x => x >= 1 ? 1 : 1 - Math.pow(2, -10 * x);
 const ei = x => x * x * x;
-// closed-form underdamped spring step response, x in seconds since start
-const spring = (x, z = .45, w = 16) => { if (x <= 0) return 0; const wd = w * Math.sqrt(1 - z * z); return 1 - Math.exp(-z * w * x) * (Math.cos(wd * x) + z * w / wd * Math.sin(wd * x)); };
-// seeded noise for shake
+const eio = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+// closed-form underdamped spring step response; x = seconds since start
+const spring = (x, z = .5, w = 16) => { if (x <= 0) return 0; const wd = w * Math.sqrt(1 - z * z); return 1 - Math.exp(-z * w * x) * (Math.cos(wd * x) + z * w / wd * Math.sin(wd * x)); };
+// landing squash: damped wobble after impact time ti
+const squash = (t, ti, a = .12) => t < ti ? 0 : a * Math.exp(-(t - ti) * 11) * Math.cos((t - ti) * 34);
 const hash = n => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
-const shake = (t, amp, f = 24, k = 0) => [(hash(Math.floor(t * f) + k) - .5) * 2 * amp, (hash(Math.floor(t * f) + 99 + k) - .5) * 2 * amp];
-// visibility window
-const win = (t, a, b, fi = .12, fo = .12) => Math.min(P(t, a, a + fi), 1 - P(t, b - fo, b));
+const BEAT = .5; // 120 BPM
 
-function mk(html, y = 960, x = 540, parent = L) {
-  const d = document.createElement('div'); d.innerHTML = html.trim();
-  const n = d.firstChild; n.classList.add('a'); n.style.left = x + 'px'; n.style.top = y + 'px'; parent.appendChild(n); return n;
+/* ===== dom helpers ===== */
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const SC = document.getElementById('scenes'), FX = document.getElementById('fx');
+function scene(html, cls = '', parent = SC) { const d = document.createElement('div'); d.className = 'scene ' + cls; d.innerHTML = html; parent.appendChild(d); return d; }
+const words = (text, cls, mask = true, style = '') => `<div class="row ${cls}" style="${style}">${text.split(' ').map(w => `<span class="${mask ? 'm' : 'nm'}"><span class="w">${w}</span></span>`).join('')}</div>`;
+const vis = (el, on) => { el.style.visibility = on ? 'visible' : 'hidden'; };
+function tf(el, o = {}) {
+  el.style.transform = `translate(${o.x || 0}px,${o.y || 0}px) rotate(${o.r || 0}deg) scale(${(o.s ?? 1) * (o.sx ?? 1)},${(o.s ?? 1) * (o.sy ?? 1)})`;
+  if (o.o !== undefined) el.style.opacity = o.o;
+  el.style.filter = o.b > .3 ? `blur(${o.b}px)` : 'none';
 }
-function S(n, o) {
-  const op = o.o ?? 1;
-  n.style.opacity = op;
-  n.style.visibility = op <= .001 ? 'hidden' : 'visible';
-  n.style.transform = `translate(-50%,-50%) perspective(1800px) translate(${o.x || 0}px,${o.y || 0}px) rotateX(${o.rx || 0}deg) rotateY(${o.ry || 0}deg) rotate(${o.r || 0}deg) scale(${o.s ?? 1})`;
-  n.style.filter = o.f || 'none';
-  if (o.clip !== undefined) n.style.clipPath = o.clip;
-}
-const ttl = (n, ar, en) => `<div class="ttl"><div class="n">${n}</div><div class="ar">${ar}</div><div class="en">${en}</div></div>`;
-const lockSvg = `<svg width="90" height="90" viewBox="0 0 24 24" fill="none" stroke="#e5484d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`;
-
-/* ---------- SCENE A: pain ---------- */
-const paywall = mk(`<div class="tag" style="padding:46px 70px;gap:14px;border-color:#5a2a2d">${lockSvg}<div class="en" style="font-size:72px">Upgrade to Pro</div><div class="ar" style="font-size:44px">اشترك عشان تصدّر الفيديو</div></div>`, 960);
-const exportBtn = mk(`<div style="display:flex;gap:18px;align-items:center;padding:30px 70px;border-radius:26px;background:var(--accent);color:var(--ink2);font-weight:900;font-size:64px;direction:ltr"><span>Export</span><span style="opacity:.4">·</span><span>تصدير</span></div>`, 960);
-const cursor = mk(`<svg width="90" height="90" viewBox="0 0 24 24"><path d="M4 2l16 9-7 2-3 7z" fill="#fff" stroke="#000" stroke-width="1.2"/></svg>`, 960);
-const painHead = mk(`<div style="display:flex;flex-direction:column;align-items:center"><div class="ar" style="font-size:88px;line-height:1.15">كل برنامج مونتاج</div><div class="ar" style="font-size:88px;line-height:1.15;color:var(--danger)">عايز منك فلوس</div><div class="en" style="font-size:42px;color:var(--dim);margin-top:10px">Every editor wants your money.</div></div>`, 300);
-const TAGS = [
-  ['$24.99/mo', 'اشتراك شهري', -250, 640, -8, 1.75],
-  ['WATERMARK', 'علامة مائية على فيديوك', 220, 760, 7, 2.15],
-  ['PRO ONLY', 'الميزة دي للمشتركين بس', -190, 1010, 5, 2.55],
-  ['$239/yr', 'اشتراك سنوي', 260, 1150, -6, 2.9],
-  ['Trial ended', 'التجربة المجانية خلصت', -150, 1300, -4, 3.25],
-  ['Pay to export', 'ادفع عشان تصدّر', 230, 1440, 8, 3.55],
-  ['4K = Premium', 'الجودة العالية بفلوس', -40, 880, -3, 3.85],
-].map(([en, ar, x, y, r, t0]) => ({ n: mk(`<div class="tag"><div class="en">${en}</div><div class="ar">${ar}</div></div>`, y, 540 + x), r, t0 }));
-const money = mk(`<div style="display:flex;flex-direction:column;align-items:center"><div class="en" style="font-size:150px;font-weight:900;color:var(--danger);line-height:1" id="moneyN">$0</div><div style="display:flex;gap:20px;align-items:baseline"><span class="ar" style="font-size:44px">في السنة</span><span class="en" style="font-size:34px;color:var(--dim)">per year</span></div></div>`, 1690);
-const moneyN = money.querySelector('#moneyN');
-
-/* ---------- SCENE B: break ---------- */
-const enough = mk(`<div style="display:flex;flex-direction:column;align-items:center"><div class="ar" style="font-size:230px;line-height:1.1;color:var(--ink2)">كفاية.</div><div class="en" style="font-size:80px;color:var(--ink2);font-weight:900">Enough.</div></div>`, 960);
-
-/* ---------- SCENE C: reveal ---------- */
-const sym = mk(`<img src="assets/maqto-symbol.svg" style="width:760px">`, 700);
-const word = mk(`<img src="assets/maqto-wordmark.svg" style="width:640px">`, 900);
-const free = mk(`<div style="display:flex;flex-direction:column;align-items:center"><div class="ar" style="font-size:150px;line-height:1.15">مجاني بالكامل</div><div class="en" style="font-size:120px;font-weight:900;color:transparent;-webkit-text-stroke:3px var(--accent);line-height:1">100% FREE</div></div>`, 1200);
-const CHIPS = [['من غير اشتراك', 'No subscription'], ['من غير علامة مائية', 'No watermark'], ['من غير إعلانات', 'No ads']]
-  .map(([ar, en], i) => mk(`<div class="chip"><span class="ar">${ar}</span><span class="en">${en}</span></div>`, 1480 + i * 125));
-
-/* ---------- SCENE D: features ---------- */
-// F1 captions
-const f1t = mk(ttl('01', 'كابشن عربي تلقائي', 'Auto Arabic captions'), 260);
-const f1p = mk(`<div class="phone"><img src="assets/s4.jpg"></div>`, 1200);
-const f1panel = mk(`<img src="assets/captions-panel.jpg" style="width:330px;border-radius:24px;box-shadow:0 30px 70px rgba(0,0,0,.7);border:2px solid #3a3b41">`, 1150, 900);
-const CAPW = ['كل', 'لقطة', 'ليها', 'معنى'];
-const f1cap = mk(`<div class="cap">${CAPW.map(w => `<span>${w}</span>`).join('')}</div>`, 1500);
-const capSpans = [...f1cap.querySelectorAll('span')];
-// F2 assistant
-const f2t = mk(ttl('02', 'المساعد بيقصّ السكتات', 'AI assistant cuts the silences'), 260);
-const f2ask = mk(`<div style="padding:30px 46px;border-radius:40px 40px 8px 40px;background:#212226;border:2px solid #3a3b41;font-size:54px" class="ar" id="askTxt"></div>`, 720);
-const askTxt = f2ask;
-const ASK = '«شيل السكتات من الفيديو»';
-const f2ok = mk(`<div style="display:flex;gap:26px;align-items:center;padding:26px 44px;border-radius:40px;background:rgba(92,211,198,.14);border:2px solid var(--accent)"><span class="ar" style="font-size:50px">اتشالت 4 سكتات</span><span class="en" style="font-size:52px;color:var(--accent);font-weight:900">−9.4s</span></div>`, 900);
-const SEG = [[0, 150], [150, 70, 1], [220, 190], [410, 60, 1], [470, 120], [590, 80, 1], [670, 140], [810, 50, 1], [860, 120]];
-const track = mk(`<div style="position:relative;width:980px;height:230px">${SEG.map(([x, w, gap]) => `<div style="position:absolute;top:0;height:230px;border-radius:18px;${gap ? 'background:repeating-linear-gradient(135deg,rgba(229,72,77,.5) 0 14px,rgba(229,72,77,.15) 14px 28px);border:2px solid var(--danger)' : 'background:#2f6f68;border:2px solid var(--accent)'}"></div>`).join('')}</div>`, 1300);
-const segEls = [...track.children];
-// waveform bars inside clips (seeded)
-segEls.forEach((s, i) => { if (SEG[i][2]) return; let h = ''; for (let k = 0; k < SEG[i][1] / 12; k++) { const v = 30 + hash(i * 50 + k) * 140; h += `<i style="position:absolute;left:${6 + k * 12}px;top:${115 - v / 2}px;width:6px;height:${v}px;border-radius:3px;background:var(--hi);opacity:.85"></i>`; } s.innerHTML = h; s.style.overflow = 'hidden'; });
-const scissors = mk(`<svg width="110" height="110" viewBox="0 0 24 24" fill="none" stroke="#f4f5f6" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/></svg>`, 1530);
-// F3 timeline
-const f3t = mk(ttl('03', 'تايملاين مغناطيسي', 'Magnetic timeline · Keyframes'), 260);
-const f3img = mk(`<img src="assets/app-ar.jpg" style="height:1150px;border-radius:30px;box-shadow:0 50px 120px rgba(0,0,0,.7)">`, 1200);
-// F4 counters
-const f4t = mk(ttl('04', 'مكتبة إبداع كاملة', 'A full creative library'), 260);
-const f4bg = mk(`<img src="assets/effects-panel.jpg" style="width:900px;opacity:.22;filter:blur(2px)">`, 1150);
-const CNT = [[567, 'حركة كليب', 'Clip animations'], [495, 'ترانزيشن', 'Transitions'], [455, 'فلتر', 'Filters'], [328, 'إفكت', 'Effects']]
-  .map(([v, ar, en], i) => ({ v, n: mk(`<div class="cnt"><b>0</b><div class="ar">${ar}</div><div class="en">${en}</div></div>`, 860 + Math.floor(i / 2) * 470, 540 + (i % 2 ? -245 : 245)) }));
-// F5 AI tools
-const f5t = mk(ttl('05', 'أدوات ذكاء اصطناعي', 'AI tools · offline, on your device'), 260);
-const SHOTS = ['s1', 's2', 's3', 's5'];
-const f5p = mk(`<div class="phone" style="position:relative">${SHOTS.map(s => `<img src="assets/${s}.jpg" style="position:absolute;inset:0">`).join('')}</div>`, 1200);
-const f5imgs = [...f5p.querySelectorAll('img')];
-const TOOLS = [['إزالة الخلفية', 'Background removal', -300, 760], ['فصل الأصوات', 'Stem separation', 300, 880], ['سلو موشن ناعم', 'AI slow motion', -300, 1060], ['تنقية الصوت', 'Voice cleanup', 300, 1240], ['تتبّع الحركة', 'Motion tracking', -300, 1420], ['كروما كي', 'Chroma key', 300, 1600]]
-  .map(([ar, en, x, y], i) => ({ n: mk(`<div class="tool"><span class="ar">${ar}</span><span class="en">${en}</span></div>`, y, 540 + x), x, i }));
-// F6 stickers & text
-const f6t = mk(ttl('06', 'ستيكرز ونصوص متحركة', '646 animated icons · 1950 fonts'), 260);
-const f6a = mk(`<img src="assets/stickers-panel.jpg" style="width:480px;border-radius:28px;border:2px solid #3a3b41;box-shadow:0 40px 90px rgba(0,0,0,.7)">`, 1200, 300);
-const f6b = mk(`<div class="phone" style="width:480px;height:853px"><img src="assets/s6.jpg"></div>`, 1200, 790);
-const f6txt = mk(`<div class="ar" style="font-size:96px;padding:6px 34px;border-radius:22px;background:var(--accent);color:var(--ink2)">ماكتو</div>`, 1000, 790);
-// F7 export
-const f7t = mk(ttl('07', 'تصدير لحد 4K', 'Export up to 4K'), 260);
-const f7k = mk(`<div class="en" style="font-size:560px;font-weight:900;line-height:1;background:linear-gradient(90deg,var(--accent) 0 50%,transparent 50% 100%);background-size:200% 100%;-webkit-background-clip:text;color:transparent;-webkit-text-stroke:5px var(--accent)">4K</div>`, 1000);
-const f7s = mk(`<div style="display:flex;gap:20px">${['HEVC', 'H.264', '60 fps', 'No watermark'].map(s => `<div class="pill" style="font-size:36px;padding:14px 30px;border:2px solid var(--accent);color:var(--hi)">${s}</div>`).join('')}</div>`, 1420);
-const f7bar = mk(`<div style="width:860px;height:26px;border-radius:13px;background:#212226;overflow:hidden"><div style="height:100%;width:0;background:var(--accent)"></div></div>`, 1580);
-const f7fill = f7bar.firstChild;
-
-/* ---------- SCENE E: CTA ---------- */
-const cLogo = mk(`<img src="assets/maqto-logo.svg" style="width:620px">`, 520);
-const cDl = mk(`<div style="display:flex;flex-direction:column;align-items:center"><div class="ar" style="font-size:130px;line-height:1.2">حمّل مجاناً</div><div class="en" style="font-size:56px;color:var(--dim)">Download free</div></div>`, 900);
-const cUrl = mk(`<div class="pill" style="background:var(--accent);color:var(--ink2);font-size:72px;padding:24px 64px">maqtoapp.com</div>`, 1150);
-const winIco = `<svg width="44" height="44" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5l8-1.2v7.7H3zM12 3.6 21 2v9.5h-9zM3 12.5h8v7.7L3 19zM12 12.5h9V22l-9-1.4z"/></svg>`;
-const macIco = `<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>`;
-const phIco = `<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>`;
-const cNow = mk(`<div style="display:flex;flex-direction:column;align-items:center;gap:18px"><div style="display:flex;gap:18px;align-items:baseline"><span class="ar" style="font-size:46px">متاح الآن</span><span class="en" style="font-size:34px;color:var(--hi)">Available now</span></div><div style="display:flex;gap:24px"><div class="pill" style="border:2px solid var(--accent);color:var(--ink)">${winIco}Windows</div><div class="pill" style="border:2px solid var(--accent);color:var(--ink)">${macIco}macOS</div></div></div>`, 1420);
-const cSoon = mk(`<div style="display:flex;flex-direction:column;align-items:center;gap:16px"><div style="display:flex;gap:18px;align-items:baseline"><span class="ar" style="font-size:42px;color:var(--dim)">قريباً</span><span class="en" style="font-size:32px;color:var(--dim)">Coming soon</span></div><div style="display:flex;gap:24px"><div class="pill" style="border:2px dashed #4a5056;color:var(--dim);font-size:38px">${phIco}iOS</div><div class="pill" style="border:2px dashed #4a5056;color:var(--dim);font-size:38px">${phIco}Android</div></div></div>`, 1700);
-
-const glow = document.getElementById('bgGlow'), flash = document.getElementById('flash'), slash = document.getElementById('slash'), pat = document.getElementById('bgPat');
-const DUR = 30;
-// slash wipes: the connecting element (the parallelogram from the Maqto mark)
-const WIPES = [5.85, 10.75, 13.05, 15.25, 17.45, 19.85, 22.45, 24.05, 25.85];
-const SCN = { pain: [0, 6.1], enough: [6.05, 7.15], reveal: [7.05, 10.95], f1: [10.9, 13.2], f2: [13.15, 15.4], f3: [15.35, 17.6], f4: [17.55, 20.0], f5: [19.95, 22.6], f6: [22.55, 24.2], f7: [24.15, 26.0], cta: [25.95, 30.1] };
-
-// feature title entrance: shared
-function title(n, t, a, b) { const k = spring(t - a - .05, .55, 18); S(n, { o: win(t, a, b, .1, .1), y: lerp(-120, 0, k), s: lerp(.85, 1, k) }); }
-
-window.seek = function (t) {
-  // background
-  const pain = 1 - P(t, 5.9, 6.3);
-  glow.style.background = `radial-gradient(900px 900px at 50% ${lerp(40, 60, Math.sin(t * .3) * .5 + .5)}%, ${pain > .5 ? `rgba(229,72,77,${.18 * pain})` : `rgba(92,211,198,${.16 * (1 - pain)})`}, transparent 70%)`;
-  pat.style.opacity = .06 * (1 - pain);
-  pat.style.backgroundPosition = `${t * 20}px ${t * 40}px`;
-  document.getElementById('stage').style.filter = t < 6 ? `saturate(${lerp(1, .55, P(t, 1.4, 5.5))})` : 'none';
-
-  // --- pain
-  const [pa, pb] = SCN.pain;
-  const intensity = P(t, 1.6, 5.8);
-  const [sx, sy] = shake(t, 4 + 22 * ei(intensity));
-  const blowOut = P(t, 5.85, 6.15);
-  // hook: button + cursor click, paywall slam
-  S(exportBtn, { o: win(t, 0, 0.95, .01, .08), s: t > .62 && t < .78 ? .92 : 1 });
-  const cp = eo(P(t, .05, .6));
-  S(cursor, { o: win(t, 0, 0.95, .01, .08), x: lerp(360, 120, cp), y: lerp(560, 60, cp), s: t > .62 && t < .78 ? .85 : 1 });
-  const pk = spring(t - .82, .38, 20);
-  S(paywall, { o: win(t, .82, 6.1, .01, .2), s: lerp(1.6, 1, pk) * lerp(1, .78, eo(P(t, 1.3, 1.7))) * (1 + blowOut * 2), y: lerp(0, 0, 1) + sy * .6 - 40 * eo(P(t, 1.3, 1.7)), x: sx * .6, r: lerp(-6, 0, pk) + sx * .05, f: `blur(${blowOut * 20}px)` });
-  const hk = spring(t - 1.4, .5, 16);
-  S(painHead, { o: win(t, 1.4, 6.1, .05, .2), y: lerp(-200, 0, hk) + sy * .3, x: sx * .3, s: 1 + blowOut });
-  TAGS.forEach(({ n, r, t0 }, i) => {
-    const k = spring(t - t0, .4, 20);
-    S(n, { o: win(t, t0, 6.1, .02, .2), s: lerp(2.2, 1, k) * (1 + blowOut * (1.5 + i * .2)), r: r + lerp(i % 2 ? 25 : -25, 0, k) + sx * .1, x: sx + blowOut * (i % 2 ? 600 : -600), y: sy + blowOut * (i < 3 ? -400 : 400), f: `blur(${blowOut * 16}px)` });
+// word-by-word reveal from a mask line. o: {st, z, w, wt:[from,to], out, b, r}
+function rise(row, t, t0, o = {}) {
+  $$('.w', row).forEach((w, i) => {
+    const ti = t0 + i * (o.st ?? .07), k = spring(t - ti, o.z ?? .55, o.w ?? 17);
+    let y = (1 - k) * 115, b = cl(1 - k) * (o.b ?? 10);
+    if (o.out !== undefined) { const e = ei(P(t, o.out + i * .035, o.out + i * .035 + .22)); y -= e * 120; b += e * 8; }
+    w.style.transform = `translateY(${y}%) rotate(${(1 - cl(k)) * (o.r ?? 4)}deg)`;
+    w.style.filter = b > .3 ? `blur(${b}px)` : 'none';
+    if (o.wt) w.style.fontWeight = Math.round(lerp(o.wt[0], o.wt[1], eo(P(t, ti, ti + .4))));
   });
-  const mv = Math.round(lerp(0, 480, ex(P(t, 3.0, 5.5))));
-  moneyN.textContent = '$' + mv + (t > 5.5 ? '+' : '');
-  const mk2 = spring(t - 2.9, .5, 16);
-  S(money, { o: win(t, 2.9, 6.1, .05, .2), y: lerp(250, 0, mk2) + sy, x: sx, s: 1 + blowOut + (t > 5.5 && t < 5.65 ? .08 : 0) });
+}
+// word slam: scales down onto the line with a weight sweep (200 → 1000) and a landing squash. no mask.
+function slam(row, t, t0, o = {}) {
+  $$('.w', row).forEach((w, i) => {
+    const ti = t0 + i * (o.st ?? .12), k = spring(t - ti, o.z ?? .38, o.w ?? 20);
+    const s = lerp(o.from ?? 2.4, 1, k), sq = squash(t, ti + .14, .1);
+    w.style.transform = `scale(${s * (1 + sq)},${s * (1 - sq)})`;
+    w.style.opacity = t >= ti ? 1 : 0;
+    const b = cl(1 - k) * 18; w.style.filter = b > .3 ? `blur(${b}px)` : 'none';
+    w.style.fontWeight = Math.round(lerp(200, o.wt ?? 1000, eo(P(t, ti, ti + .45))));
+  });
+}
+const R = el => { const b = el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
+const lr = (a, b, k) => ({ x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), w: lerp(a.w, b.w, k), h: lerp(a.h, b.h, k) });
 
-  // --- break
-  flash.style.opacity = (t >= 6.05 && t < 7.1 ? 1 : 0) * (1 - P(t, 6.85, 7.1));
-  const ek = spring(t - 6.1, .35, 22);
-  S(enough, { o: win(t, 6.1, 7.1, .02, .12), s: lerp(2.4, 1, ek) * (1 + .04 * P(t, 6.3, 7)), r: lerp(-8, -3, ek) });
+/* ===== the connecting element: one teal shape that carries every handoff ===== */
+FX.insertAdjacentHTML('beforeend', `
+<div id="flood" class="full" style="background:var(--accent);visibility:hidden"></div>
+<div id="blade" style="position:absolute;left:0;top:0;width:3200px;height:12px;background:#fff;transform-origin:0 50%;visibility:hidden"></div>
+<div id="doorA" class="full" style="background:var(--accent);visibility:hidden"></div>
+<div id="doorB" class="full" style="background:var(--accent);visibility:hidden"></div>
+<div id="shuttle">
+  <div id="shExport" style="flex-direction:row;gap:18px;color:var(--ink2);font-weight:900;font-size:60px"><span style="direction:ltr">Export</span><span style="opacity:.35">·</span><span style="direction:rtl">تصدير</span></div>
+  <div id="shPay" style="gap:10px"><svg width="76" height="76" viewBox="0 0 24 24" fill="none" stroke="#e5484d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><div style="direction:ltr;font-size:70px;font-weight:900;color:var(--danger);line-height:1.1">Upgrade to Pro</div><div style="direction:rtl;font-size:42px;font-weight:700;line-height:1.35">اشترك عشان تصدّر الفيديو</div></div>
+  <div id="shTag" style="gap:4px"><div style="direction:ltr;font-size:46px;font-weight:900;color:var(--danger);line-height:1.1">Upgrade to Pro</div><div style="direction:rtl;font-size:30px;font-weight:700;line-height:1.3">اشترك عشان تصدّر</div></div>
+  <div id="shImg"><img style="width:100%;height:100%;object-fit:cover"></div>
+</div>
+<svg id="cursor" width="84" height="84" viewBox="0 0 24 24" style="position:absolute;left:0;top:0;visibility:hidden"><path d="M4 2l16 9-7 2-3 7z" fill="#fff" stroke="#000" stroke-width="1.2"/></svg>
+`);
+const flood = $('#flood'), blade = $('#blade'), doorA = $('#doorA'), doorB = $('#doorB'), sh = $('#shuttle'), cursor = $('#cursor');
+const shExport = $('#shExport'), shPay = $('#shPay'), shTag = $('#shTag'), shImg = $('#shImg'), shImgEl = $('#shImg img');
+function shuttle(r, o = {}) {
+  vis(sh, true);
+  sh.style.left = r.x + 'px'; sh.style.top = r.y + 'px'; sh.style.width = r.w + 'px'; sh.style.height = r.h + 'px';
+  sh.style.borderRadius = (o.rad ?? 30) + 'px'; sh.style.background = o.bg ?? 'var(--accent)'; sh.style.border = o.border ?? 'none';
+  sh.style.transform = `rotate(${o.r || 0}deg)`;
+  [['ex', shExport], ['pay', shPay], ['tag', shTag], ['img', shImg]].forEach(([k, el]) => { el.style.opacity = o[k] ?? 0; });
+}
+// blade angle = the slant of the Maqto mark (58° from horizontal)
+const ANG = 58 * Math.PI / 180, U = [Math.cos(ANG), -Math.sin(ANG)], N = [Math.sin(ANG), Math.cos(ANG)];
+const C0 = [540, 960];
+const quad = (c, L, h) => [[c[0] + U[0] * L + N[0] * h, c[1] + U[1] * L + N[1] * h], [c[0] + U[0] * L - N[0] * h, c[1] + U[1] * L - N[1] * h], [c[0] - U[0] * L - N[0] * h, c[1] - U[1] * L - N[1] * h], [c[0] - U[0] * L + N[0] * h, c[1] - U[1] * L + N[1] * h]];
+const poly = q => `polygon(${q.map(p => `${p[0].toFixed(1)}px ${p[1].toFixed(1)}px`).join(',')})`;
+const half = side => poly(quad([C0[0] + side * N[0] * 2000, C0[1] + side * N[1] * 2000], 4000, 2000));
+doorA.style.clipPath = half(-1); doorB.style.clipPath = half(1);
 
-  // --- reveal
-  const rk = spring(t - 7.1, .45, 14);
-  const up = eo(P(t, 8.0, 8.5));
-  S(sym, { o: win(t, 7.1, 10.95, .05, .15), s: lerp(.1, 1, rk) * lerp(1, .62, up), r: lerp(-30, 0, rk), y: lerp(200, -150, up) });
-  const wk = spring(t - 7.5, .55, 14);
-  S(word, { o: win(t, 7.5, 10.95, .1, .15) , y: lerp(220, 0, wk) - 180 * up, s: lerp(1, .8, up), clip: `inset(0 ${100 - 100 * eo(P(t, 7.5, 8.0))}% 0 0)` });
-  const fk = spring(t - 8.3, .4, 18);
-  S(free, { o: win(t, 8.3, 10.95, .02, .15), s: lerp(2, 1, fk), y: -80 });
-  CHIPS.forEach((n, i) => { const k = spring(t - 9.0 - i * .3, .5, 16); S(n, { o: win(t, 9.0 + i * .3, 10.95, .05, .15), x: lerp(i % 2 ? -700 : 700, 0, k) }); });
+/* ===== logo (inline, every shape animatable) ===== */
+const LOGO = `<svg class="logo" viewBox="232 212 377 172" style="overflow:visible"><defs><clipPath id="CLIPID"><rect x="225" y="316" width="395" height="70"/></clipPath></defs><g fill="#5cd3c6">
+<polygon class="pS" points="286.43 303.37 303.09 277.23 342.17 215.53 291.79 215.49 259.81 266.04 236.1 303.36 286.43 303.37"/>
+<path class="pM" d="M432.36,232.63l-25.11,39.54-19.66,31.2h217.01s.75,0,.75,0c.09,0,.09-.2,0-.22l-.63-.09-2.84-.39-41.24-5.92-83.41-11.98-13.3-2.01,10.23-16.35,15.16-23.81,17.16-27.09h-124.68s-11.37,10.05-11.37,10.05l-35.06,31.23-19.18,30.35-10.43,16.23h46.84s10.9-9.49,10.9-9.49l20.42-18.27,18.6-16.44,29.850-26.55Z" stroke="#5cd3c6" stroke-width="2"/>
+<g clip-path="url(#CLIPID)">
+<polygon class="L" data-i="0" points="285.01 338.22 285.02 380.14 266.6 380.14 266.62 338.22 253.37 338.23 253.36 380.19 235 380.19 234.99 321.58 310.19 321.58 316.77 328.24 316.77 380.16 298.33 380.16 298.37 338.22 285.01 338.22"/>
+<path class="L" data-i="2" d="M468.97,363.36l.03,16.8h-63.88s-7.22-6.96-7.22-6.96l.06-44.85,6.76-6.77h51.85s6.72,6.77,6.72,6.77l-.03,29.43-5.49,5.53,11.2.05ZM416.31,338.19v25.17s28.77,0,28.77,0v-25.17s-28.77,0-28.77,0Z"/>
+<path class="L" data-i="1" d="M371.73,365.47h-28.65s0,14.7,0,14.7h-18.42s0-51.73,0-51.73l6.85-6.86h52.05s6.6,6.6,6.6,6.6l.02,51.97h-18.51s.05-14.68.05-14.68ZM343.08,338.19v10.93s28.67.01,28.67.01v-10.93s-28.67-.01-28.67-.01Z"/>
+<path class="L" data-i="4" d="M598.92,380.15h-51.27s-7.13-6.89-7.13-6.89c-.16-.55-.1-1.47.06-2.18v-42.95s6.58-6.56,6.58-6.56h52.08s6.68,6.69,6.68,6.69l-.07,44.95-6.93,6.93ZM587.45,338.2h-28.68s0,25.36,0,25.36h28.68s0-25.36,0-25.36Z"/>
+<polygon class="L" data-i="3" points="511.21 380.18 492.84 380.17 492.77 372.7 492.75 338.22 470.25 338.22 470.28 321.57 533.7 321.58 533.73 338.22 511.19 338.23 511.21 380.18"/>
+</g></g></svg>`;
+const logo = (w, id) => LOGO.replace(/CLIPID/g, id).replace('class="logo"', `class="logo" width="${w}" height="${(w * 172 / 377).toFixed(1)}"`);
+// the slash piece as a quad in svg units: top-right, top-left, bottom-left, bottom-right
+const SQ = [[342.17, 215.53], [291.79, 215.49], [236.1, 303.36], [286.43, 303.37]];
+function animLogo(svg, t, t0, o = {}) {
+  const pS = $('.pS', svg), pM = $('.pM', svg);
+  if (o.slashFrom !== false) {
+    const k = spring(t - t0, .55, 15), d = (1 - k) * 520;
+    pS.setAttribute('transform', `translate(${-U[0] * d} ${-U[1] * d})`); pS.style.opacity = t >= t0 ? 1 : 0;
+  } else { pS.removeAttribute('transform'); pS.style.opacity = 1; }
+  const km = spring(t - t0 - .1, .55, 15);
+  pM.setAttribute('transform', `translate(${(1 - km) * 300} 0)`);
+  const len = pM.__len || (pM.__len = pM.getTotalLength());
+  pM.style.strokeDasharray = len; pM.style.strokeDashoffset = len * (1 - eo(P(t, t0 + .05, t0 + .5)));
+  pM.style.fillOpacity = eo(P(t, t0 + .3, t0 + .55)); pM.style.opacity = t >= t0 + .05 ? 1 : 0;
+  $$('.L', svg).forEach(l => { const i = +l.dataset.i, ti = t0 + .4 + i * .06, k = spring(t - ti, .5, 18); l.setAttribute('transform', `translate(0 ${((1 - k) * 70).toFixed(2)})`); });
+}
 
-  // --- F1 captions
-  let [a, b] = SCN.f1;
-  title(f1t, t, a, b);
-  const p1 = spring(t - a - .1, .6, 12);
-  S(f1p, { o: win(t, a, b), y: lerp(500, 0, p1), ry: lerp(25, -8, p1) + 6 * P(t, a, b), s: .96 + .04 * P(t, a, b), x: -60 });
-  S(f1panel, { o: win(t, a + .5, b), x: lerp(300, 0, spring(t - a - .5, .6, 14)), r: 6 });
-  S(f1cap, { o: win(t, a + .55, b), y: 0, s: lerp(1.3, 1, spring(t - a - .55, .5, 18)), x: -60 });
-  capSpans.forEach((sp, i) => { const on = t >= a + .7 + i * .32; const cur = on && t < a + .7 + (i + 1) * .32; sp.style.background = cur ? 'var(--accent)' : 'rgba(0,0,0,.55)'; sp.style.color = cur ? 'var(--ink2)' : on ? '#fff' : 'rgba(255,255,255,.25)'; sp.style.transform = cur ? 'scale(1.12)' : 'scale(1)'; });
+/* ===== SCENE 1: hook ===== */
+const s1 = scene(`<div class="pair h1">${words('عايز تعمل مونتاج؟', 'ar', true, 'font-size:112px')}${words('Want to edit a video?', 'en')}</div><div id="btnSlot" style="width:560px;height:140px;margin-top:110px;border-radius:30px"></div>`);
+/* ===== SCENE 2: pain (built twice; the halves split along the blade) ===== */
+const TAGS = [['Upgrade to Pro', 'اشترك عشان تصدّر'], ['$24.99/mo', 'اشتراك شهري'], ['WATERMARK', 'علامة مائية على فيديوك'], ['$239/yr', 'اشتراك سنوي'], ['PRO ONLY', 'ميزة للمشتركين بس'], ['Trial ended', 'التجربة المجانية خلصت']];
+const painHTML = `<div class="pair h2" style="margin-top:20px">${words('كل برنامج', 'ar')}${words('عايز منك فلوس', 'ar', true, 'color:var(--danger)')}${words('Every editor wants your money.', 'en')}</div>
+<div class="grid" style="display:grid;grid-template-columns:420px 420px;gap:28px;margin-top:64px;direction:rtl">${TAGS.map(([e, a]) => `<div class="tag"><div class="t-en">${e}</div><div class="t-ar">${a}</div></div>`).join('')}</div>
+<div class="money pair" style="margin-top:64px"><div class="mn" style="direction:ltr;font-size:140px;font-weight:900;color:var(--danger);line-height:1">$0</div><div class="lbl" style="margin-top:8px"><span class="ar">في السنة</span><span class="en" style="color:var(--dim)">per year</span></div></div>`;
+const paneA = document.createElement('div'), paneB = document.createElement('div');
+[paneA, paneB].forEach(p => { p.className = 'full'; SC.appendChild(p); });
+const s2a = scene(painHTML, 'top', paneA), s2b = scene(painHTML, 'top', paneB);
+/* ===== SCENE 3: enough ===== */
+const s3 = scene(`<div class="pair">${words('كفاية.', 'ar', false, 'font-size:230px;color:var(--ink2)')}${words('Enough.', 'en', true, 'font-size:84px;color:var(--ink2);font-weight:900;margin-top:4px')}</div>`);
+FX.insertBefore(s3, $('#blade')); // above the flood
+/* ===== SCENE 4: reveal ===== */
+const s4 = scene(`<div class="cam" style="display:flex;flex-direction:column;align-items:center">${logo(560, 'c1')}
+<div class="pair h1" style="margin-top:84px">${words('مجاني بالكامل', 'ar', false)}${words('100% FREE', 'en', true, 'font-size:66px;color:var(--accent);font-weight:900')}</div>
+<div style="display:flex;flex-direction:column;gap:20px;margin-top:70px">${[['من غير اشتراك', 'No subscription'], ['من غير علامة مائية', 'No watermark'], ['من غير إعلانات', 'No ads']].map(([a, e]) => `<div class="chip"><span class="c-ar">${a}</span><span class="c-en">${e}</span></div>`).join('')}</div></div>`);
+const title = (n, ar, en) => `<div class="pair h2"><div class="num"><span class="m"><span class="w">${n}</span></span></div>${words(ar, 'ar')}${words(en, 'en')}</div>`;
+const heads = s => [$('.num', s), ...$$('.pair.h2 .row', s)];
+/* ===== F1 captions ===== */
+const f1 = scene(`${title('01', 'كابشن عربي تلقائي', 'Auto Arabic captions, word by word')}<div style="perspective:1600px;margin-top:56px"><div class="phone" style="width:440px;height:782px"><div class="screen"><img src="assets/s4.jpg"><div class="caps" style="position:absolute;left:0;right:0;bottom:120px;display:flex;justify-content:center;gap:6px;direction:rtl;font-weight:900;font-size:40px">${'كل لقطة ليها معنى'.split(' ').map(w => `<span style="padding:0 12px;border-radius:12px;line-height:1.45;display:inline-block">${w}</span>`).join('')}</div></div></div></div>`, 'top');
+/* ===== F2 assistant ===== */
+const SEG = [[0, 150], [150, 70, 1], [220, 190], [410, 60, 1], [470, 120], [590, 80, 1], [670, 140], [810, 50, 1], [860, 120]];
+const f2 = scene(`${title('02', 'المساعد بيقصّ السكتات', 'The assistant cuts the silences')}
+<div class="bubble" style="margin-top:84px;padding:26px 52px;border-radius:44px;background:var(--accent);color:var(--ink2)">${words('شيل السكتات من الفيديو', 'ar', true, 'font-size:54px')}</div>
+<div class="track" style="position:relative;width:980px;height:200px;margin-top:84px">${SEG.map(([x, w, g]) => `<div class="seg" style="position:absolute;top:0;height:200px;border-radius:18px;overflow:hidden;box-sizing:border-box;${g ? 'background:repeating-linear-gradient(135deg,rgba(229,72,77,.5) 0 14px,rgba(229,72,77,.15) 14px 28px);border:2px solid var(--danger)' : 'background:#1f4945;border:2px solid var(--accent)'}"></div>`).join('')}
+<svg class="sci" width="96" height="96" viewBox="0 0 24 24" fill="none" stroke="#f4f5f6" stroke-width="2" stroke-linecap="round" style="position:absolute;top:220px;left:0"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/></svg></div>
+<div class="res pill" style="margin-top:150px;padding:20px 48px;border:2px solid var(--accent);background:rgba(92,211,198,.12)"><span style="direction:rtl;font-size:48px;font-weight:900">اتشالت 4 سكتات</span><span class="sec" style="font-size:50px;font-weight:900;color:var(--accent);margin-left:18px">−0.0s</span></div>`, 'top');
+$$('.seg', f2).forEach((s, i) => { if (SEG[i][2]) return; let h = ''; for (let k = 0; k < SEG[i][1] / 12; k++) { const v = 26 + hash(i * 50 + k) * 130; h += `<i style="position:absolute;left:${6 + k * 12}px;top:${100 - v / 2}px;width:6px;height:${v}px;border-radius:3px;background:var(--hi)"></i>`; } s.innerHTML = h; });
+/* ===== F3 library: 3D carousel + counters ===== */
+const CNT = [[567, 'حركة كليب', 'Clip animations'], [495, 'ترانزيشن', 'Transitions'], [455, 'فلتر', 'Filters'], [328, 'إفكت', 'Effects']];
+const f3 = scene(`${title('03', 'مكتبة إبداع كاملة', 'A full creative library')}
+<div class="carw" style="width:1080px;height:640px;margin-top:20px;perspective:2000px;display:flex;align-items:center;justify-content:center"><div class="ring" style="position:relative;width:260px;height:462px;transform-style:preserve-3d">${[1, 2, 3, 4, 5, 6].map((n, i) => `<div class="card" style="position:absolute;inset:0;border-radius:22px;overflow:hidden;backface-visibility:hidden;transform:rotateY(${i * 60}deg) translateZ(430px);border:2px solid #3a3b41"><img src="assets/s${n}.jpg" style="width:100%;height:100%;object-fit:cover"></div>`).join('')}</div></div>
+<div class="cbox" style="position:relative;width:700px;height:260px;margin-top:20px;overflow:hidden">${CNT.map(([v, a, e]) => `<div class="cnt pair" style="position:absolute;left:0;right:0;top:0"><div class="cn" style="direction:ltr;font-size:150px;font-weight:900;color:var(--accent);line-height:1">0</div><div class="lbl" style="margin-top:6px"><span class="ar">${a}</span><span class="en" style="color:var(--dim)">${e}</span></div></div>`).join('')}</div>`, 'top');
+/* ===== F4 AI tools ===== */
+const TOOLS = [['إزالة الخلفية', 'Background removal'], ['فصل الأصوات', 'Stem separation'], ['سلو موشن ناعم', 'AI slow motion'], ['تنقية الصوت', 'Voice cleanup'], ['تتبّع الحركة', 'Motion tracking'], ['كروما كي', 'Chroma key']];
+const TY = [10, 150, 270, 410, 530, 670];
+const f4 = scene(`${title('04', 'أدوات ذكاء اصطناعي', 'AI tools, offline on your device')}
+<div style="position:relative;width:1080px;height:800px;margin-top:50px;display:flex;justify-content:center"><div class="phone" style="width:420px;height:746px"><div class="screen">${['s4', 's1', 's2', 's5'].map(s => `<img src="assets/${s}.jpg">`).join('')}<div class="tealfill" style="position:absolute;inset:0;background:var(--accent)"></div></div></div>
+${TOOLS.map(([a, e], i) => `<div class="tool" style="left:${i % 2 ? 690 : 60}px;top:${TY[i]}px"><span class="c-ar">${a}</span><span class="c-en">${e}</span></div>`).join('')}</div>`, 'top');
+/* ===== F5 export ===== */
+const f5 = scene(`${title('05', 'تصدير لحد 4K', 'Export up to 4K')}
+<div class="k4" style="direction:ltr;font-size:400px;font-weight:900;line-height:.95;color:var(--accent);margin-top:30px">4K</div>
+<div class="pills" style="display:flex;gap:18px;margin-top:20px">${['HEVC', 'H.264', '60 fps', 'No watermark'].map(s => `<span class="m"><span class="w pill" style="font-size:34px;padding:12px 28px;border:2px solid var(--accent);color:var(--hi)">${s}</span></span>`).join('')}</div>
+<div class="bar" style="position:relative;width:860px;height:26px;border-radius:13px;background:#212226;margin-top:80px"><div class="fill" style="position:absolute;left:0;top:0;height:26px;width:26px;border-radius:13px;background:var(--accent)"></div></div>
+<div class="pct" style="direction:ltr;font-size:40px;font-weight:800;color:var(--hi);margin-top:18px">0%</div>`, 'top');
+/* ===== CTA ===== */
+const pIco = { win: `<svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5l8-1.2v7.7H3zM12 3.6 21 2v9.5h-9zM3 12.5h8v7.7L3 19zM12 12.5h9V22l-9-1.4z"/></svg>`, mac: `<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>`, ph: `<svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>` };
+const plat = (ar, en, items, dim) => `<div class="grp" style="display:flex;flex-direction:column;align-items:center"><div class="lbl"><span class="ar" style="${dim ? 'color:var(--dim)' : ''}">${ar}</span><span class="en" style="color:${dim ? 'var(--dim)' : 'var(--hi)'}">${en}</span></div><div style="display:flex;gap:22px;margin-top:18px">${items.map(([ic, n]) => `<div class="pill pp" style="height:84px;padding:0 36px;font-size:38px;${dim ? 'border:2px dashed #4a5056;color:var(--dim)' : 'border:2px solid var(--accent);color:var(--ink)'}">${pIco[ic]}${n}</div>`).join('')}</div></div>`;
+const cta = scene(`${logo(480, 'c2')}
+<div class="pair h1" style="margin-top:50px">${words('حمّل مجاناً', 'ar', false, 'font-size:120px')}${words('Download free', 'en', true, 'font-size:48px;color:var(--dim);margin-top:10px')}</div>
+<div class="url pill" style="position:relative;overflow:hidden;height:120px;padding:0 70px;margin-top:50px;background:var(--accent);color:var(--ink2);font-size:64px"><span class="m"><span class="w">maqtoapp.com</span></span><i class="gloss" style="position:absolute;top:0;bottom:0;left:0;width:120px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent)"></i></div>
+<div style="margin-top:70px">${plat('متاح الآن', 'Available now', [['win', 'Windows'], ['mac', 'macOS']], false)}</div>
+<div style="margin-top:44px">${plat('قريباً', 'Coming soon', [['ph', 'iOS'], ['ph', 'Android']], true)}</div>`);
 
-  // --- F2 assistant
-  [a, b] = SCN.f2;
-  title(f2t, t, a, b);
-  S(f2ask, { o: win(t, a + .1, b), x: lerp(400, 0, spring(t - a - .1, .6, 14)) });
-  askTxt.textContent = ASK.slice(0, Math.round(ASK.length * P(t, a + .25, a + .95)));
-  S(f2ok, { o: win(t, a + 1.05, b), s: lerp(.4, 1, spring(t - a - 1.05, .4, 20)) });
-  S(track, { o: win(t, a + .1, b), y: lerp(300, 0, spring(t - a - .1, .6, 12)) });
-  const col = eo(P(t, a + 1.0, a + 1.6));
-  let off = 0;
-  segEls.forEach((s, i) => { const [x, w, gap] = SEG[i]; if (gap) { s.style.left = (x - off) + 'px'; s.style.width = (w * (1 - col)) + 'px'; s.style.opacity = 1 - col; off += w * col; } else { s.style.left = (x - off + 0) + 'px'; s.style.width = w + 'px'; } });
-  track.style.left = (540 + (SEG.filter(s => s[2]).reduce((q, s) => q + s[1], 0) * col) / 2) + 'px';
-  const sc = P(t, a + .6, a + 1.1);
-  S(scissors, { o: win(t, a + .5, a + 1.3, .08, .15), x: lerp(-440, 400, sc), r: Math.sin(t * 40) * 12 });
+/* ===== measured layout (taken once, before any transform) ===== */
+const M = {};
+function measure() {
+  $$('.scene').forEach(s => s.style.visibility = 'visible');
+  M.btn = R($('#btnSlot'));
+  M.pay = { x: 540 - 390, y: 910 - 200, w: 780, h: 400 };
+  M.cell0 = R($$('.tag', s2a)[0]);
+  M.bubble = R($('.bubble', f2));
+  M.f4screen = R($('.screen', f4));
+  M.bar = R($('.bar', f5));
+  M.url = R($('.url', cta));
+  M.cam = R($('.cam', s4));
+  const lg = $('.logo', s4).getBoundingClientRect();
+  M.slashQ = SQ.map(([x, y]) => [lg.left + (x - 232) * lg.width / 377, lg.top + (y - 212) * lg.height / 172]);
+  M.slashC = [(M.slashQ[0][0] + M.slashQ[2][0]) / 2, (M.slashQ[0][1] + M.slashQ[2][1]) / 2];
+  $$('.scene').forEach(s => s.style.visibility = 'hidden');
+}
 
-  // --- F3 timeline
-  [a, b] = SCN.f3;
-  title(f3t, t, a, b);
-  const p3 = P(t, a, b);
-  S(f3img, { o: win(t, a, b), x: lerp(380, -380, eo(p3)), ry: lerp(-18, 10, p3), rx: 6, s: lerp(1.15, 1, spring(t - a, .7, 10)) });
+/* ===== timeline: 120 BPM, 12 bars, 24s ===== */
+const DUR = 24;
+window.seek = function (t) {
+  const pain = t < 6.2;
+  $('#tint').style.background = pain ? `radial-gradient(900px 900px at 50% 52%, rgba(229,72,77,${.16 * P(t, 2, 3)}), transparent 70%)` : `radial-gradient(900px 900px at 50% ${50 + 6 * Math.sin(t * .4)}%, rgba(92,211,198,.10), transparent 70%)`;
+  $('#pat').style.opacity = t > 7.8 ? .05 : 0; $('#pat').style.backgroundPosition = `${t * 18}px ${-t * 30}px`;
+  [sh, cursor, flood, blade, doorA, doorB].forEach(e => vis(e, false));
 
-  // --- F4 counters
-  [a, b] = SCN.f4;
-  title(f4t, t, a, b);
-  S(f4bg, { o: win(t, a, b) * .9, s: 1 + .08 * P(t, a, b) });
-  CNT.forEach(({ v, n }, i) => { const k = spring(t - a - .15 - i * .12, .5, 16); S(n, { o: win(t, a + .15 + i * .12, b, .05, .12), s: lerp(.3, 1, k), y: lerp(120, 0, k) }); n.firstChild.textContent = Math.round(v * ex(P(t, a + .2 + i * .12, a + 1.4 + i * .12))); });
-
-  // --- F5 AI tools
-  [a, b] = SCN.f5;
-  title(f5t, t, a, b);
-  S(f5p, { o: win(t, a, b), s: lerp(.6, .82, spring(t - a, .6, 12)), y: 40 });
-  const si = Math.min(3, Math.floor(P(t, a, b) * 4));
-  f5imgs.forEach((im, i) => { im.style.opacity = i === si ? 1 : 0; im.style.transform = `scale(${1.08 - .08 * ((P(t, a, b) * 4) % 1)})`; });
-  TOOLS.forEach(({ n, x, i }) => { const t0 = a + .2 + i * .22; const k = spring(t - t0, .45, 18); S(n, { o: win(t, t0, b, .04, .12), x: lerp(x > 0 ? 500 : -500, 0, k), r: lerp(x > 0 ? 20 : -20, x > 0 ? 3 : -3, k), y: Math.sin(t * 2 + i) * 8 }); });
-
-  // --- F6 stickers
-  [a, b] = SCN.f6;
-  title(f6t, t, a, b);
-  S(f6a, { o: win(t, a, b), y: lerp(500, 0, spring(t - a, .6, 13)), r: -5, ry: 12 });
-  S(f6b, { o: win(t, a + .1, b), y: lerp(600, 0, spring(t - a - .1, .6, 13)), r: 4, ry: -12 });
-  S(f6txt, { o: win(t, a + .5, b), s: lerp(2.5, 1, spring(t - a - .5, .35, 20)), r: lerp(-30, 4, spring(t - a - .5, .35, 20)) });
-
-  // --- F7 export
-  [a, b] = SCN.f7;
-  title(f7t, t, a, b);
-  S(f7k, { o: win(t, a, b), s: lerp(3, 1, spring(t - a - .05, .45, 16)), f: `drop-shadow(0 0 ${40 * P(t, a + .6, a + 1.4)}px rgba(92,211,198,.6))` });
-  f7k.firstChild && (f7k.style.backgroundPosition = `${100 - 100 * eo(P(t, a + .4, a + 1.4))}% 0`);
-  S(f7s, { o: win(t, a + .3, b), y: lerp(100, 0, spring(t - a - .3, .6, 14)) });
-  S(f7bar, { o: win(t, a + .4, b) });
-  f7fill.style.width = 100 * eo(P(t, a + .4, a + 1.4)) + '%';
-
-  // --- CTA
-  [a, b] = SCN.cta;
-  const lk = spring(t - a - .05, .45, 13);
-  S(cLogo, { o: win(t, a, b, .1, .01), s: lerp(.3, 1, lk) * (1 + .03 * P(t, a + 1, b)), r: lerp(-15, 0, lk) });
-  S(cDl, { o: win(t, a + .4, b, .1, .01), y: lerp(160, 0, spring(t - a - .4, .5, 15)) });
-  S(cUrl, { o: win(t, a + .75, b, .05, .01), s: lerp(.2, 1, spring(t - a - .75, .38, 18)) * (1 + .025 * Math.sin((t - a) * 5) * P(t, a + 1.5, a + 2)) });
-  S(cNow, { o: win(t, a + 1.1, b, .1, .01), y: lerp(140, 0, spring(t - a - 1.1, .55, 15)) });
-  S(cSoon, { o: win(t, a + 1.4, b, .1, .01), y: lerp(140, 0, spring(t - a - 1.4, .55, 15)) });
-
-  // --- connecting slash wipe
-  let sw = -1; for (const w of WIPES) if (t >= w && t < w + .42) sw = (t - w) / .42;
-  if (sw >= 0) { const e = sw < .5 ? ei(sw * 2) * .5 : .5 + eo((sw - .5) * 2) * .5; S(slash, { x: lerp(-2400, 2400, e), r: -32, o: 1 }); } else S(slash, { o: 0 });
+  /* --- 0–2s hook: one word per beat --- */
+  vis(s1, t < 2.1);
+  if (t < 2.1) {
+    const [ar, en] = $$('.row', s1);
+    rise(ar, t, 0.0, { st: BEAT, wt: [250, 950], z: .45, w: 18, b: 14, out: 1.72 });
+    rise(en, t, 1.15, { st: .05, out: 1.72 });
+    tf($('.pair', s1), { s: lerp(1, 1.05, P(t, 0, 2)) });
+    if (t >= 1.45 && t < 2.0) {
+      const k = spring(t - 1.45, .5, 18), press = t > 1.85 && t < 1.97 ? .06 : 0, r = M.btn, s = k * (1 - press);
+      shuttle({ x: r.x + r.w * (1 - s) / 2, y: r.y + r.h * (1 - s) / 2, w: r.w * s, h: r.h * s }, { rad: 30, ex: 1 });
+    }
+    if (t >= 1.45 && t < 2.05) {
+      vis(cursor, true);
+      const cp = eio(P(t, 1.5, 1.85)), press = t > 1.85 && t < 1.97;
+      cursor.style.transform = `translate(${lerp(980, 660, cp)}px,${lerp(1500, M.btn.y + M.btn.h * .55, cp)}px) scale(${press ? .85 : 1})`;
+    }
+  }
+  /* --- shared element: export button → paywall → first price tag --- */
+  if (t >= 2.0 && t < 2.92) {
+    const k1 = spring(t - 2.0, .55, 16), k2 = eio(P(t, 2.5, 2.88));
+    const r = lr(lr(M.btn, M.pay, k1), M.cell0, k2), dark = t >= 2.1;
+    shuttle(r, { rad: lerp(30, 24, k2), bg: dark ? 'var(--card)' : 'var(--accent)', border: dark ? '2px solid #5a2a2d' : 'none', ex: 1 - P(t, 2.0, 2.1), pay: P(t, 2.1, 2.22) * (1 - P(t, 2.5, 2.62)), tag: P(t, 2.62, 2.75), r: lerp(-4, 0, k1) });
+  }
+  /* --- 2–6.75 pain (two identical panes, split by the blade at 6.0) --- */
+  [s2a, s2b].forEach((s, pi) => {
+    const on = pi === 0 ? (t >= 2.0 && t < 6.75) : (t >= 6.0 && t < 6.75);
+    vis(s, on); if (!on) return;
+    const rows = $$('.row', s);
+    rise(rows[0], t, 2.55, { st: .08, wt: [250, 900] });
+    rise(rows[1], t, 2.75, { st: .08, wt: [250, 900] });
+    rise(rows[2], t, 2.95, { st: .03 });
+    const pulse = t > 4.5 && t < 6 ? .035 * Math.exp(-((t - 4.5) % BEAT) * 10) : 0;
+    tf($('.grid', s), { s: 1 + pulse });
+    $$('.tag', s).forEach((c, i) => {
+      if (i === 0) { c.style.visibility = t >= 2.88 ? 'inherit' : 'hidden'; tf(c, { s: 1 + squash(t, 2.88, .05) }); return; }
+      const ti = 2.5 + i * BEAT, k = spring(t - ti, .42, 18), side = i % 2 ? 1 : -1, sq = squash(t, ti + .16);
+      c.style.visibility = t >= ti ? 'inherit' : 'hidden';
+      tf(c, { x: (1 - k) * 700 * -side, y: (1 - k) * 260, r: (1 - k) * 30 * side + (i % 3 - 1) * 1.5, sx: 1 + sq, sy: 1 - sq, b: cl(1 - k) * 16 });
+    });
+    const mo = $('.money', s), km = spring(t - 3.0, .5, 16), v = Math.round(lerp(0, 480, ex(P(t, 3.0, 5.5))));
+    $('.mn', mo).textContent = '$' + v + (t >= 5.5 ? '+' : '');
+    mo.style.visibility = t >= 3.0 ? 'inherit' : 'hidden';
+    tf(mo, { y: (1 - km) * 200, s: 1 + pulse * 1.5 + squash(t, 5.5, .08), b: cl(1 - km) * 10 });
+    const pane = s.parentNode;
+    if (t >= 6.0) {
+      const side = pi === 0 ? -1 : 1, E = eo(P(t, 6.12, 6.7));
+      pane.style.clipPath = half(side);
+      pane.style.transform = `translate(${side * N[0] * 260 * E}px,${side * N[1] * 260 * E + (pi ? 120 : -120) * E}px) rotate(${side * 4 * E}deg)`;
+      pane.style.filter = `brightness(${1 - .5 * E})`;
+    } else { pane.style.clipPath = 'none'; pane.style.transform = 'none'; pane.style.filter = 'none'; }
+  });
+  /* --- the blade slices; teal floods out of the cut; the flood contracts into the mark's slash --- */
+  if (t >= 6.0 && t < 6.3) {
+    vis(blade, true);
+    const k = eo(P(t, 6.0, 6.14)), st = [C0[0] - U[0] * 1600, C0[1] - U[1] * 1600];
+    blade.style.transform = `translate(${st[0]}px,${st[1] - 6}px) rotate(-58deg) scaleX(${k})`;
+    blade.style.opacity = 1 - P(t, 6.16, 6.3);
+  }
+  if (t >= 6.12 && t < 7.9) {
+    vis(flood, true);
+    let q = quad(C0, 3000, 1900 * eo(P(t, 6.12, 6.45)));
+    const kc = eio(P(t, 7.4, 7.86));
+    if (kc > 0) q = q.map((p, i) => [lerp(p[0], M.slashQ[i][0], kc), lerp(p[1], M.slashQ[i][1], kc)]);
+    flood.style.clipPath = poly(q);
+  }
+  /* --- "Enough." --- */
+  vis(s3, t >= 6.45 && t < 7.5);
+  if (t >= 6.45 && t < 7.5) {
+    const [ar, en] = $$('.row', s3);
+    slam(ar, t, 6.5, { from: 2.6 });
+    rise(en, t, 6.78, { st: .05 });
+    const z = ei(P(t, 7.2, 7.45));
+    tf($('.pair', s3), { s: 1 + z * 5, o: 1 - z, b: z * 14 });
+  }
+  /* --- reveal: the logo assembles around the slash the flood became --- */
+  vis(s4, t >= 7.85 && t < 10.08);
+  if (t >= 7.85 && t < 10.08) {
+    animLogo($('.logo', s4), t, 7.85, { slashFrom: false });
+    const [ar, en] = $$('.row', s4);
+    slam(ar, t, 8.5, { st: .14, from: 2.2 });
+    rise(en, t, 8.78, { st: .08 });
+    $$('.chip', s4).forEach((c, i) => {
+      const ti = 9.0 + i * .25, k = spring(t - ti, .5, 17), side = i % 2 ? 1 : -1, sq = squash(t, ti + .15, .08);
+      c.style.visibility = t >= ti ? 'inherit' : 'hidden';
+      tf(c, { x: (1 - k) * 900 * side, r: (1 - k) * 12 * side, sx: 1 + sq, sy: 1 - sq, b: cl(1 - k) * 20 });
+    });
+    // zoom through the slash in log space; its teal fills the frame and becomes the doors
+    const cam = $('.cam', s4), z = Math.exp(Math.log(46) * ei(P(t, 9.62, 10.06)));
+    cam.style.transformOrigin = `${M.slashC[0] - M.cam.x}px ${M.slashC[1] - M.cam.y}px`;
+    cam.style.transform = `scale(${z * lerp(1, 1.03, P(t, 7.85, 9.6))})`;
+  }
+  if (t >= 10.03 && t < 10.55) {
+    const d = 1700 * eio(P(t, 10.08, 10.5));
+    vis(doorA, true); vis(doorB, true);
+    doorA.style.transform = `translate(${-N[0] * d}px,${-N[1] * d}px)`;
+    doorB.style.transform = `translate(${N[0] * d}px,${N[1] * d}px)`;
+  }
+  /* --- F1 captions --- */
+  vis(f1, t >= 10.03 && t < 12.15);
+  if (t >= 10.03 && t < 12.15) {
+    const [n, ar, en] = heads(f1);
+    rise(n, t, 10.2, { out: 11.85 }); rise(ar, t, 10.25, { wt: [250, 900], out: 11.85 }); rise(en, t, 10.42, { st: .03, out: 11.85 });
+    const ph = $('.phone', f1), k = spring(t - 10.12, .6, 11), ox = eio(P(t, 11.8, 12.12));
+    ph.style.transform = `translateY(${(1 - k) * 700 + ox * 900}px) rotateX(${(1 - k) * 38 - ox * 30}deg) rotateY(${lerp(-6, 6, P(t, 10.1, 12))}deg)`;
+    $('img', ph).style.transform = `scale(${lerp(1.18, 1.0, eo(P(t, 10.1, 12.1)))})`;
+    const T = [10.6, 10.95, 11.3, 11.65];
+    $$('.caps span', f1).forEach((sp, i) => {
+      const on = t >= T[i], cur = on && (i === 3 ? t < 11.78 : t < T[i + 1]), k2 = spring(t - T[i], .45, 22);
+      sp.style.background = cur ? 'var(--accent)' : 'rgba(0,0,0,.55)';
+      sp.style.color = cur ? 'var(--ink2)' : on ? '#fff' : 'rgba(255,255,255,.3)';
+      sp.style.transform = `scale(${cur ? lerp(.8, 1.12, k2) : 1})`;
+    });
+    // the active caption box becomes the assistant's bubble
+    if (t >= 11.76) { const k3 = eio(P(t, 11.78, 12.2)); shuttle(lr(R($$('.caps span', f1)[3]), M.bubble, k3), { rad: lerp(12, 44, k3) }); }
+  }
+  if (t >= 12.15 && t < 12.2) shuttle(M.bubble, { rad: 44 });
+  /* --- F2 assistant --- */
+  vis(f2, t >= 12.18 && t < 14.15);
+  if (t >= 12.18 && t < 14.15) {
+    const [n, ar, en] = heads(f2);
+    rise(n, t, 12.18); rise(ar, t, 12.22, { wt: [250, 900] }); rise(en, t, 12.38, { st: .03 });
+    rise($('.bubble .row', f2), t, 12.25, { st: .11 });
+    const tr = $('.track', f2), kt = spring(t - 12.35, .6, 13);
+    tf(tr, { y: (1 - kt) * 260, o: cl(kt * 3) });
+    const col = eio(P(t, 13.02, 13.32)); let off = 0;
+    $$('.seg', f2).forEach((s, i) => { const [x, w, g] = SEG[i]; s.style.left = (x - off) + 'px'; if (g) { s.style.width = w * (1 - col) + 'px'; s.style.opacity = 1 - col; off += w * col; } else s.style.width = w + 'px'; });
+    tr.style.marginLeft = off + 'px';
+    const sc = eio(P(t, 12.65, 13.05)), sci = $('.sci', f2);
+    sci.style.visibility = t > 12.62 && t < 13.15 ? 'inherit' : 'hidden';
+    sci.style.transform = `translateX(${lerp(-40, 940, sc)}px) rotate(${Math.sin(t * 40) * 14}deg)`;
+    const res = $('.res', f2), kr = spring(t - 13.35, .4, 20);
+    res.style.visibility = t >= 13.35 ? 'inherit' : 'hidden';
+    tf(res, { s: lerp(.3, 1, kr), b: cl(1 - kr) * 12 });
+    $('.sec', f2).textContent = '−' + (9.4 * ex(P(t, 13.35, 13.75))).toFixed(1) + 's';
+    const wp = ei(P(t, 13.85, 14.12)); // whip pan out
+    f2.style.transform = `translateX(${-1300 * wp}px)`; f2.style.filter = wp > .02 ? `blur(${wp * 34}px)` : 'none';
+  }
+  /* --- F3 library --- */
+  vis(f3, t >= 13.9 && t < 16.12);
+  if (t >= 13.9 && t < 16.12) {
+    const wi = eo(P(t, 13.9, 14.25));
+    f3.style.transform = `translateX(${1300 * (1 - wi)}px)`; f3.style.filter = wi < .98 ? `blur(${(1 - wi) * 34}px)` : 'none';
+    const [n, ar, en] = heads(f3);
+    rise(n, t, 14.05, { out: 15.78 }); rise(ar, t, 14.08, { wt: [250, 900], out: 15.78 }); rise(en, t, 14.22, { st: .03, out: 15.78 });
+    let ang = 300 * (1 - eo(P(t, 13.9, 14.45)));
+    [14.5, 15.0, 15.5].forEach(tb => { ang += 60 * spring(t - tb, .55, 14); }); // one 60° step per beat
+    $('.ring', f3).style.transform = `rotateX(-8deg) rotateY(${-ang}deg)`;
+    const cw = $('.carw', f3), co = P(t, 15.82, 16.02);
+    cw.style.opacity = 1 - co; cw.style.transform = `scale(${1 - .15 * co})`;
+    $$('.cnt', f3).forEach((c, i) => {
+      const ti = [14.2, 14.5, 15.0, 15.5][i], tn = [14.5, 15.0, 15.5, 99][i];
+      const kin = spring(t - ti, .55, 18), kout = eio(P(t, tn, tn + .2));
+      c.style.visibility = t >= ti ? 'inherit' : 'hidden';
+      tf(c, { y: (1 - kin) * 260 - kout * 260 - ei(P(t, 15.78, 16.0)) * 260 });
+      const cn = $('.cn', c); cn.textContent = Math.round(CNT[i][0] * ex(P(t, ti, ti + .35))); cn.style.fontWeight = Math.round(lerp(300, 1000, eo(P(t, ti, ti + .3))));
+    });
+    if (t >= 15.78) { // the front card flies out and becomes the next phone's screen
+      const k = eio(P(t, 15.8, 16.15)); shImgEl.src = 'assets/s4.jpg';
+      shuttle(lr(R($$('.card', f3)[3]), M.f4screen, k), { rad: lerp(22, 48, k), img: 1, bg: '#000' });
+    }
+  }
+  if (t >= 16.12 && t < 16.17) { shImgEl.src = 'assets/s4.jpg'; shuttle(M.f4screen, { rad: 48, img: 1, bg: '#000' }); }
+  /* --- F4 AI tools --- */
+  vis(f4, t >= 16.15 && t < 18.12);
+  if (t >= 16.15 && t < 18.12) {
+    const [n, ar, en] = heads(f4);
+    rise(n, t, 16.12, { out: 17.7 }); rise(ar, t, 16.16, { wt: [250, 900], out: 17.7 }); rise(en, t, 16.3, { st: .03, out: 17.7 });
+    const ph = $('.phone', f4);
+    ph.style.borderColor = `rgba(27,28,32,${P(t, 16.15, 16.3)})`;
+    const IT = [16.15, 16.5, 17.0, 17.5];
+    $$('.screen img', f4).forEach((im, i) => { const on = t >= IT[i] && (i === 3 || t < IT[i + 1]); im.style.visibility = on ? 'inherit' : 'hidden'; im.style.transform = `scale(${i === 0 ? 1 : lerp(1.3, 1, spring(t - IT[i], .6, 16))})`; });
+    $('.tealfill', f4).style.clipPath = `circle(${75 * eo(P(t, 17.72, 17.95))}% at 50% 50%)`;
+    $$('.tool', f4).forEach((c, i) => {
+      const ti = 16.3 + i * .22, k = spring(t - ti, .5, 17), side = i % 2 ? 1 : -1, sq = squash(t, ti + .15, .09), suck = ei(P(t, 17.6, 17.85));
+      const cx = (i % 2 ? 690 : 60) + 165, cy = TY[i] + 59;
+      c.style.visibility = t >= ti && suck < 1 ? 'inherit' : 'hidden';
+      tf(c, { x: (1 - k) * 700 * side + (540 - cx) * suck, y: (383 - cy) * suck + Math.sin(t * 2.2 + i) * 6, r: (1 - k) * 16 * side + side * 2, sx: (1 + sq) * (1 - suck * .8), sy: (1 - sq) * (1 - suck * .8), b: cl(1 - k) * 18 });
+    });
+    const ko = eio(P(t, 17.95, 18.12));
+    ph.style.transform = `scale(${1 - .4 * ko})`; ph.style.opacity = 1 - ko;
+  }
+  if (t >= 17.95 && t < 18.3) { // the phone's teal screen shrinks into the progress bar's knob
+    const k = eio(P(t, 17.95, 18.3)); shuttle(lr(M.f4screen, { x: M.bar.x, y: M.bar.y, w: 26, h: 26 }, k), { rad: lerp(48, 13, k) });
+  }
+  /* --- F5 export --- */
+  vis(f5, t >= 18.12 && t < 20.12);
+  if (t >= 18.12 && t < 20.12) {
+    const [n, ar, en] = heads(f5);
+    rise(n, t, 18.15, { out: 19.7 }); rise(ar, t, 18.18, { wt: [250, 900], out: 19.7 }); rise(en, t, 18.32, { st: .03, out: 19.7 });
+    const bar = $('.bar', f5), fill = $('.fill', f5);
+    bar.style.background = `rgba(33,34,38,${P(t, 18.15, 18.3) * (1 - P(t, 19.7, 19.85))})`;
+    fill.style.visibility = t >= 18.3 && t < 19.85 ? 'inherit' : 'hidden';
+    const fp = ex(P(t, 18.3, 19.0));
+    fill.style.width = lerp(26, 860, fp) + 'px';
+    const pc = $('.pct', f5); pc.textContent = Math.round(fp * 100) + '%'; pc.style.opacity = P(t, 18.3, 18.4) * (1 - P(t, 19.7, 19.85));
+    const k4 = $('.k4', f5), kk = spring(t - 19.0, .36, 18), sq = squash(t, 19.14, .1), z = ei(P(t, 19.72, 20.08));
+    k4.style.visibility = t >= 19.0 ? 'inherit' : 'hidden';
+    k4.style.fontWeight = Math.round(lerp(200, 1000, eo(P(t, 19.0, 19.45))));
+    tf(k4, { s: lerp(3.2, 1, kk) * (1 + z * 6), sx: 1 + sq, sy: 1 - sq, o: 1 - z, b: cl(1 - kk) * 20 + z * 10 });
+    $$('.pills .w', f5).forEach((w, i) => { const ti = 19.25 + i * .08, k = spring(t - ti, .5, 18), e = ei(P(t, 19.7 + i * .03, 19.92 + i * .03)); w.style.transform = `translateY(${(1 - k) * 120 - e * 130}%)`; });
+  }
+  if (t >= 19.85 && t < 20.45) { const k = spring(t - 19.85, .62, 13); shuttle(lr(M.bar, M.url, k), { rad: lerp(13, 60, cl(k)) }); } // the full bar becomes the URL pill
+  /* --- CTA --- */
+  vis(cta, t >= 20.1);
+  if (t >= 20.1) {
+    const url = $('.url', cta); url.style.visibility = t >= 20.45 ? 'inherit' : 'hidden';
+    const ku = spring(t - 20.45, .55, 17); $('.url .w', cta).style.transform = `translateY(${(1 - ku) * 115}%)`;
+    const gl = $('.gloss', cta); gl.style.transform = `translateX(${((t - 21) % 1.5) / 1.5 * 900 - 200}px)`; gl.style.opacity = t > 21 ? 1 : 0;
+    tf(url, { s: 1 + squash(t, 20.45, .06) });
+    const lg = $('.logo', cta); animLogo(lg, t, 20.2);
+    lg.style.transform = `scale(${1 + .012 * Math.sin((t - 20) * 3)})`;
+    const [ar, en] = $$('.pair .row', cta);
+    slam(ar, t, 20.75, { st: .14, from: 2.2 });
+    rise(en, t, 21.0, { st: .06 });
+    $$('.grp', cta).forEach((g, gi) => {
+      const t0 = 21.35 + gi * .4, lb = $('.lbl', g), kl = spring(t - t0, .55, 16);
+      lb.style.visibility = t >= t0 ? 'inherit' : 'hidden'; tf(lb, { y: (1 - kl) * 60, b: cl(1 - kl) * 10 });
+      $$('.pp', g).forEach((p, i) => { const ti = t0 + .12 + i * .1, k = spring(t - ti, .45, 18); p.style.visibility = t >= ti ? 'inherit' : 'hidden'; tf(p, { s: lerp(.3, 1, k), b: cl(1 - k) * 12 }); });
+    });
+  }
 };
-// sound cues (seconds) consumed by the render script
 window.SFX = [
-  ['click', .66], ['slam', .82], ['whoosh', 1.4],
-  ...TAGS.map(x => ['pop', x.t0]), ['tick', 3.0], ['riser', 4.3], ['cash', 5.5],
-  ['glitch', 5.6], ...WIPES.map(w => ['whoosh', w]), ['boom', 6.1], ['sub', 7.1], ['shimmer', 7.5], ['slam', 8.3],
-  ['pop', 9.0], ['pop', 9.3], ['pop', 9.6],
-  ['type', 13.4], ['ding', 14.2], ['snip', 13.85],
-  ['pop', 17.7], ['pop', 17.82], ['pop', 17.94], ['pop', 18.06], ['tick', 17.75],
-  ...TOOLS.map(({ i }) => ['pop', 20.15 + i * .22]),
-  ['pop', 23.05], ['slam', 24.2], ['riser', 24.5], ['boom', 26.0], ['shimmer', 26.4], ['ding', 26.75],
+  ['pop', 0], ['pop', .5], ['pop', 1.0], ['type', 1.15], ['pop', 1.45], ['click', 1.86],
+  ['slam', 2.0], ['whoosh', 2.5], ...[3, 3.5, 4, 4.5, 5].map(t => ['pop', t]), ['tick', 3.0], ['riser', 4.4], ['cash', 5.5],
+  ['snip', 6.0], ['boom', 6.12], ['slam', 6.5], ['whoosh', 7.25], ['sub', 7.4], ['shimmer', 7.85], ['slam', 8.5], ['pop', 8.64],
+  ['whoosh', 9.0], ['whoosh', 9.25], ['whoosh', 9.5], ['riser', 9.0], ['boom', 10.05],
+  ['pop', 10.6], ['pop', 10.95], ['pop', 11.3], ['pop', 11.65], ['whoosh', 11.8], ['type', 12.25], ['snip', 12.85], ['ding', 13.35], ['whoosh', 13.85],
+  ['pop', 14.2], ['tick', 14.2], ['pop', 14.5], ['pop', 15.0], ['pop', 15.5], ['whoosh', 15.8],
+  ...[0, 1, 2, 3, 4, 5].map(i => ['pop', 16.3 + i * .22]), ['whoosh', 17.6], ['whoosh', 17.95],
+  ['riser', 18.0], ['slam', 19.0], ['whoosh', 19.72], ['boom', 20.2], ['shimmer', 20.3], ['ding', 20.45], ['slam', 20.75], ['pop', 21.47], ['pop', 21.57], ['pop', 21.87], ['pop', 21.97],
+  // 120 BPM pulse: kick on beats 1 and 3, hat on the off-beats; out for the drop bar and the end hold
+  ...Array.from({ length: 44 }, (_, b) => b).filter(b => b >= 4 && (b < 12 || b >= 16)).flatMap(b => [...(b % 2 === 0 ? [['kick', b * BEAT]] : []), ['hat', b * BEAT + BEAT / 2]]),
 ];
 window.DUR = DUR;
-window.seek(0);
+window.ready = false;
+document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => { })))).then(() => { measure(); seek(0); window.ready = true; });
 </script>
 </body>
 </html>

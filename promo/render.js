@@ -7,7 +7,7 @@ const path = require('path');
   const p = await b.newPage({ viewport: { width: 1080, height: 1920 } });
   await p.goto('file://' + path.join(__dirname, 'promo.html'));
   await p.evaluate(() => document.fonts.ready);
-  await p.waitForTimeout(500);
+  await p.waitForFunction(() => window.ready === true, null, { timeout: 30000 });
   const stage = await p.$('#stage');
   const shot = async (t, f) => { await p.evaluate(t => seek(t), t); await stage.screenshot({ path: f, type: 'jpeg', quality: 92 }); };
   if (mode === 'stills') for (const t of rest) await shot(+t, `${out}/t${t}.jpg`);

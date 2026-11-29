@@ -54,6 +54,8 @@ def S(name):
         return out
     if name == 'snip':
         return noise(.06) * env(int(SR * .06), .0005, .01) * .5 + sweep(3000, 1500, .06) * env(int(SR * .06), .0005, .01) * .2
+    if name == 'kick': n = int(SR * .35); return sweep(120, 42, .35) * env(n, .001, .09) * .55
+    if name == 'hat': n = int(SR * .05); return lp(noise(.05), .9) * env(n, .0005, .012) * .09
     raise ValueError(name)
 cues, out, dur = json.load(open(sys.argv[1])), sys.argv[2], float(sys.argv[3])
 mix = np.zeros((int(SR * (dur + 1)), 2))
