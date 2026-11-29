@@ -832,7 +832,7 @@ const objectEdges = it => ({
 });
 const objectEdit = it => objectDraft?.project === P && objectDraft.id === it?.id && sel === it?.id &&
   objectDraft.path === media(it)?.path ? objectDraft : null;
-const objectSourceTime = (it, lt) => num(it.in, 0) + S.srcAt(it, clamp(lt, 0, it.dur));
+const objectSourceTime = S.clipSourceTime;
 const objectFrame = (m, time) => m.kind === 'image' ? 0 : Math.floor(time * (m.fps >= 1 ? m.fps : 30) + 0.0001);
 
 function fillRequest(it, m) {
@@ -1587,7 +1587,7 @@ function elFor(it, visual = null) {
   let el = els.get(key);
   if (el && el.dataset.src === url && el._sourceKey === m.sourceKey) return el;
   const replaced = !!el;
-  if (el) { el.pause(); el.removeAttribute('src'); el.load(); el.remove(); }
+  if (el) { releaseElementAudio(el); el.pause(); el.removeAttribute('src'); el.load(); el.remove(); }
   el = document.createElement(audio ? 'audio' : 'video');
   el.preload = 'auto';
   el.crossOrigin = 'anonymous'; // untainted frames for WebGL grading
@@ -1754,9 +1754,10 @@ function dnEl(it) {
   const m = media(it), key = chainKey(it) + '|dn', url = urlOf({ path: dnReady.get(fxId(it, m)) });
   let el = els.get(key);
   if (el && el.dataset.src === url && el._sourceKey === m.sourceKey) return el;
-  if (el) { el.pause(); el.removeAttribute('src'); el.load(); }
+  if (el) { releaseElementAudio(el); el.pause(); el.removeAttribute('src'); el.load(); }
   el = document.createElement('audio');
   el.preload = 'auto';
+  el.crossOrigin = 'anonymous';
   el.dataset.src = el.src = url;
   el._sourceKey = m.sourceKey;
   els.set(key, el);
@@ -1766,6 +1767,7 @@ function gcEls() {
   for (const [id, el] of els) {
     const it = item(id.split('|')[0]);
     if (it && (!id.endsWith('|prepared') || preparedVisual(it, media(it)))) continue;
+    releaseElementAudio(el);
     el.pause(); el.removeAttribute('src'); el.load(); el.remove(); els.delete(id);
   }
 }
@@ -1835,7 +1837,95 @@ const AC = window.AudioContext ? new AudioContext({ latencyHint: 'interactive' }
 const waLat = () => (AC.outputLatency || 0) + (AC.baseLatency || 0); // seconds between start() and the speaker
 // Decoded sound per source path, kept outside the project: undo snapshots and saves copy P as JSON.
 const waBuf = new Map(), waReady = new Map(), waLive = new Map();
+const scrubKey = 'kadr.scrub', scrubSources = new Set();
 const hasSound = m => !!m && (m.kind === 'audio' || (m.kind === 'video' && m.hasAudio));
+function disconnectAudioFx(state) {
+  state.g.disconnect();
+  for (const node of state.nodes) node.disconnect();
+}
+function connectAudioFx(state, key, params) {
+  disconnectAudioFx(state);
+  state.key = key;
+  state.params = params;
+  state.g.channelCountMode = params ? 'explicit' : 'max';
+  state.nodes = [];
+  let tail = state.g;
+  const append = node => { tail.connect(node); state.nodes.push(node); tail = node; };
+  const compressor = ({ threshold, ratio, attackSeconds, releaseSeconds }) => {
+    const node = AC.createDynamicsCompressor();
+    node.threshold.value = threshold;
+    node.ratio.value = ratio;
+    node.knee.value = 0;
+    node.attack.value = attackSeconds;
+    node.release.value = releaseSeconds;
+    append(node);
+  };
+  const gain = value => { const node = AC.createGain(); node.gain.value = value; append(node); };
+  for (const { type, f, g, q } of params?.bands ?? []) {
+    const node = AC.createBiquadFilter();
+    node.type = type;
+    node.frequency.value = f;
+    node.gain.value = g;
+    if (q) node.Q.value = q;
+    append(node);
+  }
+  if (params?.comp) {
+    compressor(params.comp);
+    if (params.comp.previewGain !== 1) gain(params.comp.previewGain);
+  }
+  if (params?.limit) {
+    const { ceiling, ceilingGain, previewGain } = params.limit;
+    compressor({ ...params.limit, threshold: ceiling });
+    // A finite-ratio Web Audio compressor can overshoot the ceiling.
+    gain(previewGain / ceilingGain);
+    const clip = AC.createWaveShaper();
+    clip.curve = new Float32Array([-1, 0, 1]);
+    append(clip);
+    gain(ceilingGain);
+  }
+  tail.connect(AC.destination);
+}
+function releaseElementAudio(el) {
+  const state = el._audioFx;
+  if (state?.key === undefined) return;
+  state.source.disconnect();
+  disconnectAudioFx(state);
+  state.nodes = [];
+  state.key = undefined;
+  state.params = null;
+}
+function elementAudioFx(el, it, mute) {
+  let state = el._audioFx;
+  if (mute && !state) return null;
+  if (!AC || !hasSound(media(it))) {
+    releaseElementAudio(el);
+    return null;
+  }
+  const key = it.audioFx ? it.id + ':' + JSON.stringify(it.audioFx) : '';
+  if (state?.key === key) return state.params ? state : null;
+  const params = S.audioFxParams(it.audioFx);
+  if (!params) {
+    if (state) {
+      releaseElementAudio(el);
+      // A media element source stays attached to its element after disconnecting.
+      state.source.connect(AC.destination);
+      state.key = key;
+    }
+    return null;
+  }
+  if (!state) {
+    const source = AC.createMediaElementSource(el), g = AC.createGain();
+    state = el._audioFx = { source, g, nodes: [] };
+  }
+  if (!state.params) {
+    if (state.key !== undefined) state.source.disconnect();
+    state.source.connect(state.g);
+  }
+  connectAudioFx(state, key, params);
+  return state;
+}
+// FFmpeg's stereo conversion attenuates mono by 3 dB before dynamics processing.
+const clipFxGain = (state, volume, mono) => volume * (state.params && mono ? Math.SQRT1_2 : 1);
 const duckBusy = new Set();
 function duckPlan(it) {
   const { amount, attack, release, source } = { ...S.DUCK_DEFAULTS, ...it.duck };
@@ -1888,8 +1978,52 @@ function waLoad(mid) {
     .then(p => fetch(urlOf({ path: p }))).then(r => r.arrayBuffer()).then(b => AC.decodeAudioData(b))
     .then(B => { waReady.set(path, B); }, e => inv('dev_log', { msg: 'wa failed ' + e })));
 }
-function waStop(id) { const n = waLive.get(id); if (!n) return; try { n.src.stop(); } catch {} n.src.disconnect(); n.g.disconnect(); waLive.delete(id); }
+function waStop(id) { const n = waLive.get(id); if (!n) return; try { n.src.stop(); } catch {} n.src.disconnect(); disconnectAudioFx(n); waLive.delete(id); }
 function waStopAll() { for (const id of waLive.keys()) waStop(id); }
+function stopScrubAudio() {
+  for (const state of scrubSources) {
+    const { src } = state;
+    src.onended = null;
+    try { src.stop(); } catch {}
+    src.disconnect();
+    disconnectAudioFx(state);
+  }
+  scrubSources.clear();
+}
+function waScrub() {
+  if (playing || exporting || queueRunning || AC?.state !== 'running' || !lsGet(scrubKey, true)) return;
+  const project = S.expandMulticam(P), now = AC.currentTime;
+  for (const it of project.items) {
+    const m = media(it, project);
+    if (!active(it, t) || !G.audible(project, it) || offline.has(it.media)) continue;
+    const local = t - it.start, vol = clamp(S.volumeAt(it, local) * S.audioFade(it, local), 0, 2);
+    if (!vol) continue;
+    const buffer = waOf(m);
+    if (!buffer) { waLoad(it.media); continue; }
+    const grain = S.scrubGrain(it, t, buffer.duration);
+    if (!grain) continue;
+    const { offset, rate, duration } = grain;
+    const src = AC.createBufferSource(), g = AC.createGain();
+    const state = { src, g, nodes: [] };
+    connectAudioFx(state, '', S.audioFxParams(it.audioFx));
+    src.buffer = buffer;
+    src.playbackRate.value = rate;
+    src.connect(g);
+    const fade = Math.min(0.005, duration / 2);
+    const gain = clipFxGain(state, vol, buffer.numberOfChannels === 1);
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(gain, now + fade);
+    g.gain.setValueAtTime(gain, now + duration - fade);
+    g.gain.linearRampToValueAtTime(0, now + duration);
+    src.onended = () => {
+      scrubSources.delete(state);
+      src.disconnect();
+      disconnectAudioFx(state);
+    };
+    src.start(now, offset, duration * rate);
+    scrubSources.add(state);
+  }
+}
 function waSync() {
   if (!waRunning() || !playing || clockHeld()) return waStopAll();
   const want = new Set();
@@ -1897,13 +2031,18 @@ function waSync() {
     if (it.muted || !waOk(it)) continue;
     waLoad(it.media);
     // play ahead by the output delay, so each word reaches the speaker on its frame (and its caption)
-    const B = waOf(media(it)), local = t - it.start, lt = local + waLat() * playRate;
-    if (!B || lt < -0.3 * playRate || local >= it.dur) continue; // starts up to 0.3 s ahead, scheduled on the audio clock
+    const B = waOf(media(it)), local = t - it.start;
+    if (!B || local >= it.dur) continue;
+    let n = waLive.get(it.id);
+    const key = it.audioFx ? JSON.stringify(it.audioFx) : '';
+    const params = n?.key === key ? n.params : S.audioFxParams(it.audioFx);
+    const delay = 0.006 * (Number(!!params?.comp) + Number(!!params?.limit)); // schedule ahead of each node's lookahead
+    const lt = local + (waLat() + delay) * playRate;
+    if (lt < -0.3 * playRate) continue; // starts up to 0.3 s ahead, scheduled on the audio clock
     const sp = num(it.speed, 1), in0 = num(it.in, 0), now = AC.currentTime;
     const from = Math.max(0, lt), off = in0 + from * sp;
-    let n = waLive.get(it.id);
     // Let the audio clock advance before correcting drift again.
-    if (n && (n.sp !== sp || n.in0 !== in0 || n.dur !== it.dur || n.src.buffer !== B ||
+    if (n && (n.sp !== sp || n.in0 !== in0 || n.dur !== it.dur || n.src.buffer !== B || n.delay !== delay ||
         (now - n.at > 0.25 && lt > 0.2 && Math.abs((now - n.t0) * playRate - lt) > 0.12 * playRate))) { waStop(it.id); n = null; }
     if (!n) {
       if (lt >= it.dur || off >= B.duration) continue;
@@ -1912,8 +2051,8 @@ function waSync() {
       src.buffer = B; src.playbackRate.value = sp * playRate;
       g.gain.value = 0;
       src.start(when, off, len);
-      src.connect(g).connect(AC.destination);
-      waLive.set(it.id, n = { src, g, sp, in0, dur: it.dur, at: now, t0: when - from / playRate });
+      src.connect(g);
+      waLive.set(it.id, n = { src, g, nodes: [], sp, in0, dur: it.dur, delay, at: now, t0: when - from / playRate });
       if (off + len > B.duration) src.onended = () => { if (waLive.get(it.id)?.src === src) waStop(it.id); };
       // Mute the fallback before opening the gain, even if another player stalls this frame.
       const el = local >= 0 && els.get(chainKey(it));
@@ -1921,7 +2060,9 @@ function waSync() {
     }
     want.add(it.id);
     const x = clamp(lt, 0, it.dur);
-    n.g.gain.value = clamp(S.volumeAt(it, x) * S.audioFade(it, x), 0, 2);
+    if (n.key !== key) connectAudioFx(n, key, params);
+    const vol = clamp(S.volumeAt(it, x) * S.audioFade(it, x), 0, 2);
+    n.g.gain.value = clipFxGain(n, vol, B.numberOfChannels === 1);
   }
   for (const id of waLive.keys()) if (!want.has(id)) waStop(id);
 }
@@ -2035,8 +2176,11 @@ function driveEl(el, it, silent) {
     const rate = warm ? 0.0625 : !el._px && S.hasCurve(it) ? +Math.pow(1.15, Math.round(Math.log(sp) / Math.log(1.15))).toFixed(3) : sp, mute = silent || !!it.muted || fast || wa || (!on && !warm); // warming: unmuted at volume 0, so the sound path is already open at the cut
     if (Math.abs(el.playbackRate - rate) > 1e-3) el.playbackRate = rate;
     if (el.muted !== mute) el.muted = mute;
-    const vol = on ? clamp(S.volumeAt(it, lt) * S.audioFade(it, lt), 0, 1) : 0;
-    if (Math.abs(el.volume - vol) > 0.005) el.volume = vol;
+    const fx = elementAudioFx(el, it, mute);
+    const vol = on ? clamp(S.volumeAt(it, lt) * S.audioFade(it, lt), 0, fx?.params ? 2 : 1) : 0;
+    if (fx) fx.g.gain.value = mute ? 0 : clipFxGain(fx, vol, !el._proxy && media(it).audioChannels === 1);
+    const nativeVol = fx ? 1 : vol;
+    if (Math.abs(el.volume - nativeVol) > 0.005) el.volume = nativeVol;
     el._hold = fast;
     if (wa && el.tagName === 'AUDIO') {
       pauseMedia(el);
@@ -3426,7 +3570,7 @@ function cutWait(t0, t1) {
 // Timeline time of the clip sound now reaching the speaker.
 function waClock(now) {
   if (!waRunning(now)) return null;
-  for (const it of playbackProject.items) { const n = waLive.get(it.id); if (n && active(it, t)) return it.start + (AC.currentTime - n.t0 - waLat()) * playRate; }
+  for (const it of playbackProject.items) { const n = waLive.get(it.id); if (n && active(it, t)) return it.start + (AC.currentTime - n.t0 - waLat() - n.delay) * playRate; }
   return null;
 }
 function clockTime() {
@@ -3441,7 +3585,7 @@ function clockTime() {
   return best && best.it.start + (best.el._px ? best.el.currentTime : S.ltAt(best.it, best.el.currentTime - num(best.it.in, 0))); // a retimed proxy plays timeline time at 1x
 }
 function setPlaying(v, rate = 1) {
-  if (v) piperAudio.pause();
+  if (v) { piperAudio.pause(); stopScrubAudio(); }
   clock.wait = 0;
   clock.tc = null;
   if (rate !== playRate) waStopAll();
@@ -3614,7 +3758,14 @@ function peaksOf(it) {
   if (peaks.has(m.path)) return peaks.get(m.path);
   const B = waOf(m);
   if (!B) {
-    if (AC && !pkWait.has(m.path)) { pkWait.add(m.path); waLoad(it.media); (waBuf.get(m.path) || Promise.reject()).then(() => renderTimeline(), () => {}); }
+    if (AC && !offline.has(it.media) && !pkWait.has(m.path)) {
+      waLoad(it.media);
+      const pending = waBuf.get(m.path);
+      if (pending) {
+        pkWait.add(m.path);
+        pending.then(() => { if (waOf(m)) renderTimeline(); }, () => {});
+      }
+    }
     return null;
   }
   const n = Math.ceil(B.duration * PK), step = B.sampleRate / PK, out = new Float32Array(n), chs = [...Array(B.numberOfChannels)].map((_, c) => B.getChannelData(c));
@@ -3632,7 +3783,8 @@ function peaksOf(it) {
 // the wave and the volume line. The line's grip (.vl) drags the volume up and down.
 const volGripTop = v => `calc(${(1 - v / 2) * 100}% - 4px)`;
 function waveHtml(it) {
-  const pk = media(it).kind === 'audio' && peaksOf(it), keys = it.kf?.volume, dur = it.dur;
+  const video = media(it).kind === 'video', pk = peaksOf(it), keys = it.kf?.volume, dur = it.dur;
+  if (video && !pk && !keys?.length) return '';
   const fi = Math.max(num(it.fadeIn, 0), num(it.afIn, 0)), fo = Math.max(num(it.fadeOut, 0), num(it.afOut, 0));
   const vol = x => clamp(S.volumeAt(it, x), 0, 2), env = x => S.audioFade(it, x);
   let wave = '';
@@ -3643,7 +3795,9 @@ function waveHtml(it) {
       top.push(`${x.toFixed(3)} ${(0.5 - a).toFixed(3)}`); bot.unshift(`${x.toFixed(3)} ${(0.5 + a).toFixed(3)}`);
     }
     wave = `<path d="M${top.join('L')}L${bot.join('L')}Z" class="wv"/>`;
+    if (video) wave = `<g transform="translate(0 .7) scale(1 .3)"><rect class="wave-backdrop" width="${dur}" height="1"/>${wave}</g>`;
   }
+  if (video && !keys?.length) return `<svg class="wf" viewBox="0 0 ${dur} 1" preserveAspectRatio="none" aria-hidden="true">${wave}</svg>`;
   const knots = fi + fo > dur ? [dur * fi / (fi + fo)] : [fi, dur - fo];
   const xs = [...new Set([0, dur, ...knots, ...(keys || []).map(q => q[0])])].filter(x => x >= 0 && x <= dur).sort((a, b) => a - b);
   const line = `<polyline class="vln" points="${xs.map(x => `${x} ${1 - vol(x) * env(x) / 2}`).join(' ')}"/>`;
@@ -3894,7 +4048,7 @@ function renderTimeline() {
       const strip = tall && hasFilmstrip(it);
       const body = it.compound ? `<span>${icon('layers')}${esc(it.name)}</span>` :
         `<div class="h l"></div>${S.transIn(P, it) && !S.GLT.includes(it.trans.id) ? `<b class="trn" data-trn="${it.id}" title="${tr('tr_' + it.trans.id)}">${icon('arrow-right-left')}</b>` : ''}
-        ${!media(it)?.angles && (kind === 'audio' || (it.kf?.volume?.length && hasSound(media(it)))) ? waveHtml(it) : ''}<span${strip ? ` class="filmstrip-label" dir="${LANG === 'ar' ? 'rtl' : 'ltr'}"` : ''}>${clipLabel(it)}</span>${multicamBoundaries(it)}${sceneTicks(it)}
+        ${!media(it)?.angles && hasSound(media(it)) ? waveHtml(it) : ''}<span${strip ? ` class="filmstrip-label" dir="${LANG === 'ar' ? 'rtl' : 'ltr'}"` : ''}>${clipLabel(it)}</span>${multicamBoundaries(it)}${sceneTicks(it)}
         ${kfTimes(it).filter(x => x >= 0 && x <= it.dur).map(x => `<i class="kfd" data-kt="${x}" style="left:calc(${x}px * var(--pps))"></i>`).join('')}${pxBar(it, 'tl')}<div class="h r"></div>`;
       return `<div class="clip k-${kind}${strip ? ' filmstrip-clip' : ''}${isSel(it.id) ? ' sel' : ''}${it.hidden ? ' off' : ''}" data-id="${it.id}" style="left:calc(${it.start}px * var(--pps));width:max(4px, calc(${it.dur}px * var(--pps)))">${body}</div>`;
     }).join('');
@@ -4293,14 +4447,36 @@ $('#rows').addEventListener('pointermove', e => {
 // Dragging the playhead pauses playback (players only show frames, one jump at a time) and resumes on release.
 let scrubbing = false;
 function scrubFrom(e) {
+  if (scrubbing) return;
+  e.preventDefault();
   const at = ev => { seek(timeAt(ev.clientX)); if ((t + 10) * pps > $('#rows').offsetWidth) renderTimeline(); };
   const was = playing;
   scrubbing = true;
   if (was) setPlaying(false);
+  const audition = !was && !exporting && !queueRunning && AC && lsGet(scrubKey, true);
+  if (audition && AC.state !== 'running') AC.resume().catch(() => {});
   at(e);
-  const mv = ev => at(ev);
+  let lastGrain = t;
+  const mv = ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    at(ev);
+    if (audition && Math.abs(t - lastGrain) + 1e-9 >= frameDur()) {
+      lastGrain = t;
+      waScrub();
+    }
+  };
+  const end = ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    window.removeEventListener('pointermove', mv);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    scrubbing = false;
+    needsDraw = true;
+    if (was) setPlaying(true);
+  };
   window.addEventListener('pointermove', mv);
-  window.addEventListener('pointerup', () => { window.removeEventListener('pointermove', mv); scrubbing = false; needsDraw = true; if (was) setPlaying(true); }, { once: true });
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
 }
 $('#ruler').addEventListener('pointerdown', e => {
   focusZone = 'tl';
@@ -4358,8 +4534,15 @@ $('#scroll').addEventListener('wheel', e => {
     zoomQ.k = 1; zoomQ.raf = 0;
   });
 }, { passive: false });
-// The playhead line itself can be grabbed anywhere along its height.
-$('#ph').addEventListener('pointerdown', e => { if (e.button === 0) { e.stopPropagation(); scrubFrom(e); } });
+// Keep clip handles and diamonds usable when the playhead crosses them.
+$('#scroll').addEventListener('pointerdown', e => {
+  if (e.button !== 0 || tool !== 'select' || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey ||
+      e.target.closest('#ruler, .h, .kfd, .vl, .trn, .trbox, [data-mc-cut]') ||
+      Math.abs(timeAt(e.clientX) - t) * pps > 3) return;
+  focusZone = 'tl';
+  e.stopPropagation();
+  scrubFrom(e);
+}, true);
 // Keyframe diamonds on a clip: drag sideways to move that keyframe (all properties keyed there), click to jump to it.
 $('#rows').addEventListener('pointerdown', e => {
   const d = e.target.closest('.kfd');
@@ -4711,7 +4894,13 @@ const getPath = (o, k) => k.split('.').reduce((a, x) => (a == null ? a : a[x]), 
 function setPath(o, k, v) { const ks = k.split('.'); const last = ks.pop(); ks.reduce((a, x) => (a[x] ??= {}), o)[last] = v; }
 // Every slider has a number box beside it, in the unit people read (percent, degrees, seconds).
 const PCT = /volume|opacity|bgAlpha|crop\.|logo\.|Mix$|lut\.mix|fill\.(a1|a2|mid)/;
-const unitOf = k => /Dur$|^(fadeIn|fadeOut|afIn|afOut|duck\.(attack|release))$/.test(k) ? 's' : k === 'duck.amount' ? 'dB' : k === 'rotate' ? '°' : PCT.test(k) ? '%' : '';
+const unitOf = k => {
+  if (k.startsWith('audioFx.')) {
+    if (/\.(attack|release)$/.test(k)) return 'ms';
+    return k.endsWith('.ratio') ? '×' : 'dB';
+  }
+  return /Dur$|^(fadeIn|fadeOut|afIn|afOut|duck\.(attack|release))$/.test(k) ? 's' : k === 'duck.amount' ? 'dB' : k === 'rotate' ? '°' : PCT.test(k) ? '%' : '';
+};
 const dispVal = (k, v) => PCT.test(k) ? Math.round(v * 100) : /size|strokeW|spacing|Blur|Dist|glowSize|rotate/.test(k) ? Math.round(v) : +(+v).toFixed(2);
 function setShow(k, v) {
   const nb = document.querySelector(`#inspBody [data-num="${k}"]`);
@@ -4720,7 +4909,7 @@ function setShow(k, v) {
 
 const fld = {
   range: (k, label, min, max, step, it, d = 0) =>
-    `<div class="f"><div class="lb"><span>${tr(label)}</span></div><div class="spd"><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${num(getPath(it, k), d)}"><span class="nbx"><input type="number" data-num="${k}" step="any" value="${dispVal(k, num(getPath(it, k), d))}"><i>${unitOf(k)}</i></span></div></div>`,
+    `<div class="f"><div class="lb"><span>${tr(label)}</span></div><div class="spd"><input type="range" aria-label="${esc(tr(label))}" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${num(getPath(it, k), d)}"><span class="nbx"><input type="number" aria-label="${esc(tr(label))}" data-num="${k}" step="any" value="${dispVal(k, num(getPath(it, k), d))}"><i>${unitOf(k)}</i></span></div></div>`,
   number: (k, label, step, it) =>
     `<div class="f"><div class="lb"><span>${tr(label)}</span></div><input type="number" data-k="${k}" step="${step}" value="${+num(getPath(it, k), 0).toFixed(3)}"></div>`,
   select: (k, label, opts, it) =>
@@ -4729,6 +4918,21 @@ const fld = {
   check: (k, label, it) => `<label><input type="checkbox" data-k="${k}"${getPath(it, k) ? ' checked' : ''}>${tr(label)}</label>`,
 };
 const grp = (title, body) => `<div class="grp"><div class="gh">${tr(title)}</div>${body}</div>`;
+
+function audioFxFields(it) {
+  const audioFx = S.audioFxSettings(it.audioFx), form = { audioFx };
+  const range = (section, key, label, step = 0.5) => {
+    const [min, max] = S.AUDIO_FX_RANGES[section][key];
+    return fld.range(`audioFx.${section}.${key}`, label, min, max, step, form);
+  };
+  const toggle = (section, label) => `<div class="inl">${fld.check(`audioFx.${section}.on`, label, form)}</div>`;
+  return grp('audioFxEq', range('eq', 'low', 'audioFxLow') + range('eq', 'mid', 'audioFxMid') + range('eq', 'high', 'audioFxHigh')) +
+    grp('audioFxComp', toggle('comp', 'audioFxCompOn') + (audioFx.comp.on
+      ? range('comp', 'threshold', 'audioFxThreshold') + range('comp', 'ratio', 'audioFxRatio', 0.1) +
+        range('comp', 'attack', 'audioFxAttack', 0.1) + range('comp', 'release', 'audioFxRelease', 1) + range('comp', 'makeup', 'audioFxMakeup')
+      : '')) +
+    grp('audioFxLimit', toggle('limit', 'audioFxLimitOn') + (audioFx.limit.on ? range('limit', 'ceiling', 'audioFxCeiling') : ''));
+}
 
 // Built-in tracks have their own names; extra video tracks (added for effect layers) are "Video N", counted from the bottom.
 function trackLabel(x) {
@@ -5061,6 +5265,7 @@ function inspector() {
     h.push(fld.range('volume', 'volume', 0, 2, 0.01, { volume: S.volumeAt(it, kfLt(it)) }, 1),
       hasSound(media(it)) ? kfBar(it, 'volume') : '', `<div class="inl">${fld.check('muted', 'mute', it)}</div>`);
     if (media(it).kind !== 'audio') h.push(`<div class="row2">${fld.range('afIn', 'fadeIn', 0, 5, 0.05, it)}${fld.range('afOut', 'fadeOut', 0, 5, 0.05, it)}</div>`);
+    if (hasSound(media(it))) h.push(audioFxFields(it));
     h.push(grp('dnSec', `<div class="inl">${fld.check('norm', 'normalize', it)}</div><p class="hint">${tr('normHint')}</p>` +
       `<div class="inl">${fld.check('denoise', 'denoise', it)}</div><p class="hint">${tr('denoiseHint')}</p>` +
       voiceCleanFields(it) +
@@ -5565,6 +5770,9 @@ $('#inspBody').addEventListener('input', e => {
     }
   } else if (k === 'start') {
     it.start = Math.max(0, v);
+  } else if (k.startsWith('audioFx.')) {
+    it.audioFx = S.audioFxSettings(it.audioFx);
+    setPath(it, k, v);
   } else if (it.kf && it.kf[k] && S.KF.includes(k)) {
     kfSet(it, k, kfLt(it), v);
   } else {
@@ -5707,7 +5915,11 @@ $('#inspBody').addEventListener('click', e => {
 $('#inspBody').addEventListener('change', e => {
   editing = false;
   if (e.target.dataset.voice) return;
-  if (e.target.tagName === 'SELECT' || e.target.type === 'checkbox' || e.target.type === 'number') inspector();
+  if (e.target.tagName === 'SELECT' || e.target.type === 'checkbox' || e.target.type === 'number') {
+    const key = e.target.dataset.k;
+    inspector();
+    if (key?.startsWith('audioFx.')) $(`#inspBody [data-k="${key}"]`)?.focus({ preventScroll: true });
+  }
 });
 
 /* ---------- preview: selection box, click to select, dragging ---------- */
@@ -6574,6 +6786,12 @@ function ctxMenu(e, items) {
   m.onclick = ev => { const b = ev.target.closest('button'); if (!b) return; m.hidden = true; list[+b.dataset.i][1](); };
   setTimeout(() => window.addEventListener('pointerdown', ev => { if (!m.contains(ev.target)) m.hidden = true; }, { once: true }));
 }
+function matchFrame(it) {
+  if (playing) setPlaying(false);
+  seek(S.clipTimelineTime(it, S.filmstripSourceTime(it, t)));
+  select(it.id);
+  follow();
+}
 $('#rows').addEventListener('pointerdown', () => (focusZone = 'tl'), true);
 // The lanes sit at the bottom; a drag in the empty space above them selects too
 $('#scroll').addEventListener('pointerdown', e => { if (e.target === $('#scroll') && e.button === 0) { focusZone = 'tl'; tlMarquee(e); } });
@@ -6595,6 +6813,7 @@ $('#rows').addEventListener('contextmenu', e => {
     group && ['openGroup', () => showGroup(id)], group && ['rename', () => renameGroup(id)],
     it && ['split', () => splitAt()], vid && ['scenesSplit', () => splitAtScenes(selectedItems())],
     ['k_copy', copySel], ['k_cut', cutSel], ['k_paste', pasteClip], ['dup', duplicateSel],
+    vid && m.path && ['matchFrame', () => matchFrame(it)],
     vid && ['freeze', freezeFrame], canExtract && ['extractAudio', () => extractAudio(it)],
     canExtract && ['splitAudioEdge', () => { extractAudio(it); setTool('select'); toast(tr('splitAudioEdgeHint')); }],
     !m?.angles && (m?.kind === 'audio' || m?.hasAudio) && ['stems', separateSounds], m && m.kind !== 'audio' && ['rotate90', rotateSel], it && m?.kind !== 'audio' && [it.hidden ? 'showLayer' : 'hideLayer', toggleHidden], ['-'], ['del', removeSel, 'danger']]);
@@ -6622,6 +6841,7 @@ function extractAudio(it) {
   if (it.kf?.volume) a.kf = { volume: it.kf.volume.map(key => [...key]) };
   if (it.denoise) a.denoise = it.denoise;
   if (it.voiceClean) a.voiceClean = { ...it.voiceClean };
+  if (it.audioFx) a.audioFx = S.audioFxSettings(it.audioFx);
   if (it.norm) a.norm = it.norm;
   it.muted = true;
   addTimelineItem(a);
@@ -7562,9 +7782,15 @@ function proxySettings() {
     <label class="xr"><span>${tr('proxyQuality')}</span><select id="proxyHigh">
       <option value="false">${tr('proxyStandard')} · 960 px</option><option value="true">${tr('proxyHigh')} · 1280 px</option></select></label>
     <div class="xr"><span>${tr('proxyCache')}</span><bdi id="proxyCacheSize">—</bdi></div>
+    <label class="xr"><span>${tr('audioScrubbing')}</span><input id="audioScrubbing" type="checkbox"></label>
     </div><div class="acts"><button id="proxyDeleteAll">${tr('proxyDeleteAll')}</button><span class="flex"></span><button id="proxyClose">${tr('close')}</button></div>`;
   $('#proxyMode').value = proxyMode();
   $('#proxyHigh').value = String(proxyHigh());
+  $('#audioScrubbing').checked = lsGet(scrubKey, true);
+  $('#audioScrubbing').onchange = e => {
+    lsSet(scrubKey, e.target.checked);
+    if (!e.target.checked) stopScrubAudio();
+  };
   const change = (key, value) => {
     $('#proxyMode').disabled = $('#proxyHigh').disabled = $('#proxyDeleteAll').disabled = true;
     setProxyPreference(key, value).finally(() => {
@@ -8612,6 +8838,7 @@ async function doExport(source, settings, paths, queued = false) {
   const offlineUsed = [...mediaDependencies(source.items)].filter(id => offline.has(id));
   if (offlineUsed.length && !(await TA.dialog.ask(tr('offlineExport', { n: offlineUsed.length }), { kind: 'warning' }))) return { status: 'failed', error: tr('cancelled') };
   exporting = true;
+  stopScrubAudio();
   cancelled = false;
   exportCancel = null;
   const checkCancelled = () => { if (cancelled) throw new Error('cancelled'); };
@@ -10955,6 +11182,8 @@ const AI_TOOLS = [
     } },
   { id: 'duck', icon: 'volume-2', name: aiText('duckSec'), desc: aiText('aiDuckDesc'), ...bundledAI,
     run: it => media(it)?.kind === 'audio' ? openAIInspector('tAudio', '[data-k="duck.on"]') : toast(tr('aiPickAudio')) },
+  { id: 'audio-fx', icon: 'volume-2', name: aiText('audioFxTitle'), desc: aiText('audioFxDesc'), ...bundledAI,
+    run: it => hasSound(media(it)) ? openAIInspector('tAudio', '[data-k="audioFx.eq.low"]') : toast(tr('capPick')) },
   { id: 'tracking', icon: 'crosshair', name: aiText('tracking'), desc: aiText('aiTrackingDesc'), ...bundledAI,
     run: it => {
       if (!it || !(isText(it) || it.track !== 'v1' && ['video', 'image'].includes(media(it)?.kind))) return toast(tr('aiPickOverlay'));
@@ -11094,6 +11323,13 @@ requestAnimationFrame(loop);
 setTimeout(autoUpdate, 3000);
 
 /* ---------- MCP: Claude Code drives the open project live (`maqto --mcp`, see src-tauri/src/mcp.rs) ---------- */
+const mcpAudioFx = Object.fromEntries(Object.entries(S.AUDIO_FX_RANGES).map(([section, fields]) => [section, {
+  type: 'object',
+  properties: {
+    ...(section === 'eq' ? {} : { on: { type: 'boolean' } }),
+    ...Object.fromEntries(Object.entries(fields).map(([key, [minimum, maximum]]) => [key, { type: 'number', minimum, maximum }])),
+  },
+}]));
 const MCP_TOOLS = [
   ['get_project', 'The open project: size, fps, duration, playhead, lanes, media bin and every item as stored (learn item fields from it).', {}],
   ['catalog', 'Names you can use: text style presets and text style fields, text/clip animations (in/out/loop), transitions, effects (fx), filters (preset), layer types, easings, keyframe props, aspect ratios.', {}],
@@ -11128,6 +11364,7 @@ const MCP_TOOLS = [
     pause: { type: 'number', minimum: 0, maximum: 3 },
   }, ['text', 'voice']],
   ['voice_clean', 'Set AI voice clean-up on a clip. Install DeepFilterNet3 in AI Tools first. Strength is the attenuation limit in dB and room is the percentage of original sound.', { id: { type: 'string' }, on: { type: 'boolean' }, strength: { type: 'integer', enum: [12, 24, 100] }, room: { type: 'integer', minimum: 0, maximum: 30 } }, ['id', 'on']],
+  ['set_clip_audio_fx', 'Set EQ, compression, and peak limiting for a clip with sound. Gains, threshold, and ceiling are in dB. Attack and release are in milliseconds. Omitted fields keep their current values.', { id: { type: 'string' }, ...mcpAudioFx }, ['id']],
   ['get_object_mask', 'Get the tracked object mask bounds and centroid for a clip at a source time in seconds. Coordinates are in the mask grid.', { id: { type: 'string' }, time: { type: 'number' } }, ['id', 'time']],
   ['generate_ducking', 'Enable ducking on an audio clip and generate volume keyframes from other clips with sound. Uses the clip’s duck settings (amount in dB, attack and release in seconds, source track id or empty for all other clips).', { id: { type: 'string' } }, ['id']],
   ['remove_silences', 'Detect and ripple-cut silence in the selected clips or the main track. Minimum and padding are timeline seconds.', { thresholdDb: { type: 'number' }, minSilence: { type: 'number' }, padding: { type: 'number' } }],
@@ -11231,6 +11468,17 @@ const MCP = {
     if (on) tryVoiceClean(it);
     return it.voiceClean;
   },
+  set_clip_audio_fx: ({ id, eq, comp, limit }) => {
+    const it = item(id);
+    if (!hasSound(media(it))) throw new Error(tr('capPick'));
+    const prev = S.audioFxSettings(it.audioFx);
+    const next = S.audioFxSettings({ eq: { ...prev.eq, ...eq }, comp: { ...prev.comp, ...comp }, limit: { ...prev.limit, ...limit } });
+    if (JSON.stringify(prev) !== JSON.stringify(next)) {
+      snapshot();
+      it.audioFx = next;
+    }
+    return next;
+  },
   depth_effects: async ({ id, ...settings }) => {
     const it = item(id);
     if (!upscaleMedia(it)) throw new Error(tr('upscalePick'));
@@ -11319,7 +11567,7 @@ const MCP = {
   export: async a => { setPlaying(false); await doExport(P, { k: 1, fps: a.fps || P.fps, codec: 'h264', quality: 'rec' }, { video: a.path }); return { path: a.path, exists: await inv('path_exists', { path: a.path }) }; },
   export_timeline: a => writeTimeline(a.format, a.path),
 };
-const MCP_NO_SNAPSHOT = new Set(['get_project', 'get_object_mask', 'remove_object', 'upscale_clip', 'stabilize_clip', 'depth_effects', 'catalog', 'preview', 'play', 'undo', 'export', 'export_timeline', 'generate_ducking', 'remove_silences', 'transcript_cut', 'translate_captions', 'voice_over']);
+const MCP_NO_SNAPSHOT = new Set(['get_project', 'get_object_mask', 'remove_object', 'upscale_clip', 'stabilize_clip', 'depth_effects', 'catalog', 'preview', 'play', 'undo', 'export', 'export_timeline', 'generate_ducking', 'remove_silences', 'transcript_cut', 'translate_captions', 'voice_over', 'set_clip_audio_fx']);
 async function mcpCall(method, p) {
   if (method === 'ping') return {};
   if (method === 'tools/list') return { tools: MCP_TOOLS };

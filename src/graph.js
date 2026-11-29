@@ -376,6 +376,8 @@
       else if (v !== 1) ch.push(`volume=${v}`);
       if (fi > 0) ch.push(`afade=t=in:st=0:d=${f3(fi)}`);
       if (fo > 0) ch.push(`afade=t=out:st=${f3(it.dur - fo)}:d=${f3(fo)}`);
+      const audioFx = S.audioFxFilter(it.audioFx);
+      if (audioFx) ch.push(audioFx);
       ch.push(`adelay=${Math.round(it.start * 1000)}:all=1`);
       fc.push(`[${src}]${ch.join(',') || 'anull'}[a${j}]`);
       al.push(`[a${j}]`);

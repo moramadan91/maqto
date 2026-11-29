@@ -15,6 +15,34 @@ const { buildArgs, concatText, chapterMetadata, atempo, loudnormFilter, LOUDNESS
 const writeConcat = (d, list, fps) => { const f = path.join(d, 'text.ffconcat'); fs.writeFileSync(f, concatText(list, fps)); return f; };
 
 {
+  assert.strictEqual(S.audioFxFilter(), '');
+  assert.strictEqual(S.audioFxFilter({ eq: { low: 0 }, comp: { on: false, makeup: 8 }, limit: { on: false, ceiling: -6 } }), '');
+  const fx = {
+    eq: { low: -99, mid: 99, high: 2 },
+    comp: { on: true, threshold: -100, ratio: 40, attack: -1, release: 2000, makeup: -3 },
+    limit: { on: true, ceiling: -48 },
+  };
+  const params = S.audioFxParams(fx);
+  assert.deepStrictEqual([params.comp.attackSeconds, params.comp.releaseSeconds], [0.001, 1]);
+  assert(Math.abs(params.comp.previewGain - 10 ** (-34.2 / 20)) < 1e-12);
+  assert.strictEqual(S.audioFxFilter(fx), [
+    'bass=f=120:t=s:w=1:g=-18',
+    'equalizer=f=1000:t=q:w=1:g=18',
+    'treble=f=6000:t=s:w=1:g=2',
+    'acompressor=threshold=0.001:ratio=20:attack=1:release=1000:makeup=1:knee=1:link=maximum:detection=peak',
+    `alimiter=limit=${10 ** (-24 / 20)}:attack=5:release=50:level=0:latency=1`,
+  ].join(','));
+  const clip = { id: 'a', track: 'a1', media: 'm', start: 1, dur: 1, in: 0, volume: 0.75 };
+  const project = { w: 320, h: 240, fps: 30, tracks: [{ id: 'a1', kind: 'audio' }], media: { m: { kind: 'audio', path: 'a.wav' } }, items: [clip] };
+  const graph = () => buildArgs(project, { audioExport: 'wav', out: 'out.wav' }).args;
+  const original = graph();
+  clip.audioFx = S.audioFxSettings();
+  assert.deepStrictEqual(graph(), original);
+  clip.audioFx = fx;
+  assert(graph().some(arg => arg.includes(`volume=0.75,${S.audioFxFilter(fx)},adelay=1000:all=1`)));
+}
+
+{
   assert.deepStrictEqual(S.stabSettings(), { on: false, smooth: 10, zoom: true });
   assert.deepStrictEqual(S.stabSettings({ on: true, smooth: 2.5, zoom: false }), { on: true, smooth: 3, zoom: false });
   assert.strictEqual(S.stabSettings({ smooth: -1 }).smooth, 1);
@@ -58,6 +86,31 @@ const writeConcat = (d, list, fps) => { const f = path.join(d, 'text.ffconcat');
   assert.strictEqual(S.filmstripSampleStep(3600), 9);
 }
 console.log('Filmstrip tile layout, source timing, and frame sampling passed');
+
+{
+  const clip = { in: 5, speed: 2, start: 3, dur: 4 };
+  assert.strictEqual(S.clipTimelineTime(clip, 5), 3);
+  assert.strictEqual(S.clipTimelineTime(clip, 8), 4.5);
+  assert.strictEqual(S.clipTimelineTime(clip, 4), 3);
+  const last = S.clipTimelineTime(clip, 20);
+  assert.ok(last > 6.99 && last < 7);
+  assert.strictEqual(S.clipTimelineTime(clip, 13), last);
+  const curved = { ...clip, curve: { src: 8, pts: [[0, 0.5], [1, 2]] } };
+  assert.ok(Math.abs(S.clipTimelineTime(curved, S.filmstripSourceTime(curved, 4.5)) - 4.5) < 1e-9);
+}
+
+{
+  const clip = { start: 10, in: 5, speed: 2, dur: 4 };
+  assert.strictEqual(S.clipSourceTime(clip, 1.5), 8);
+  assert.strictEqual(S.clipSourceTime(clip, -1), 5);
+  assert.deepStrictEqual(S.scrubGrain(clip, 11.5, 20), { offset: 8, rate: 2, duration: 0.06 });
+  assert.deepStrictEqual(S.scrubGrain(clip, 11.5, 8.0625), { offset: 8, rate: 2, duration: 0.03125 });
+  assert.deepStrictEqual(S.scrubGrain(clip, 13.96875, 20), { offset: 12.9375, rate: 2, duration: 0.03125 });
+  assert.strictEqual(S.scrubGrain(clip, 11.5, 8), null);
+  assert.strictEqual(S.scrubGrain(clip, 9, 20), null);
+  assert.strictEqual(S.scrubGrain(clip, 14, 20), null);
+}
+console.log('Source frame mapping and audio scrub grain timing passed');
 
 // Text style presets: the original catalog order is stable, and styles use the renderer's schema.
 {
@@ -871,6 +924,15 @@ console.log('Video scope assertions passed');
 // real export
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maqto-test-'));
 const run = (bin, a) => execFileSync(bin, a, { stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+{
+  const chain = S.audioFxFilter({ eq: { mid: 4 }, comp: { on: true, threshold: -12, ratio: 2, makeup: 12 }, limit: { on: true, ceiling: -6 } });
+  const result = spawnSync(ffmpeg, ['-hide_banner', '-f', 'lavfi', '-i', 'aevalsrc=0.95*sin(2*PI*1000*t):s=48000:d=1',
+    '-af', `${chain},astats`, '-f', 'null', '-'], { encoding: 'utf8' });
+  assert.strictEqual(result.status, 0, result.stderr);
+  const peak = +result.stderr.match(/Peak level dB:\s*(-?\d+(?:\.\d+)?)/)?.[1];
+  assert(peak <= -6 && peak > -6.1, `Expected the limiter to cap the 1 kHz tone at -6 dBFS, measured ${peak}`);
+  console.log(`Clip audio FX filter and export peak passed (${peak} dBFS)`);
+}
 {
   const source = path.join(dir, 'shaky.mp4'), vidstab = path.join(dir, 'vidstab.mp4');
   const deshake = path.join(dir, 'deshake.mp4'), out = path.join(dir, 'stabilized-export.mp4');

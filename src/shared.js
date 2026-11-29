@@ -817,6 +817,52 @@
     const voice = voiceSettings(it.voiceClean), norm = it.norm ? 'n' : '';
     return voice.on ? `voice:${voice.strength}:${voice.room}:${norm}` : (it.denoise ? 'd' : '') + norm;
   }
+
+  const AUDIO_FX_RANGES = {
+    eq: { low: [-18, 18, 0], mid: [-18, 18, 0], high: [-18, 18, 0] },
+    comp: { threshold: [-60, 0, -18], ratio: [1, 20, 4], attack: [1, 1000, 10], release: [1, 1000, 100], makeup: [0, 24, 0] },
+    limit: { ceiling: [-24, 0, -1] },
+  };
+  function audioFxSettings(fx) {
+    const section = key => Object.fromEntries(Object.entries(AUDIO_FX_RANGES[key]).map(([k, [lo, hi, d]]) =>
+      [k, clamp(num(fx?.[key]?.[k], d), lo, hi)]));
+    return {
+      eq: section('eq'),
+      comp: { on: fx?.comp?.on === true, ...section('comp') },
+      limit: { on: fx?.limit?.on === true, ...section('limit') },
+    };
+  }
+  const dbGain = db => 10 ** (db / 20);
+  // Undo the Web Audio hard-knee compressor's automatic makeup before applying the requested gain.
+  const webAudioGain = (threshold, ratio, makeup = 0) => dbGain(makeup + 0.6 * threshold * (1 - 1 / ratio));
+  function audioFxParams(fx) {
+    if (!fx) return null;
+    const { eq, comp, limit } = audioFxSettings(fx);
+    const bands = [
+      { type: 'lowshelf', filter: 'bass', f: 120, g: eq.low },
+      { type: 'peaking', filter: 'equalizer', f: 1000, g: eq.mid, q: 1 },
+      { type: 'highshelf', filter: 'treble', f: 6000, g: eq.high },
+    ].filter(band => band.g !== 0);
+    if (!bands.length && !comp.on && !limit.on) return null;
+    const timing = ({ attack, release }) => ({ attackSeconds: attack / 1000, releaseSeconds: release / 1000 });
+    const limiter = { attack: 5, release: 50, ratio: 20 };
+    return {
+      bands,
+      comp: comp.on ? { ...comp, ...timing(comp), thresholdGain: dbGain(comp.threshold), makeupGain: dbGain(comp.makeup),
+        previewGain: webAudioGain(comp.threshold, comp.ratio, comp.makeup) } : null,
+      limit: limit.on ? { ...limit, ...limiter, ...timing(limiter), ceilingGain: dbGain(limit.ceiling),
+        previewGain: webAudioGain(limit.ceiling, limiter.ratio) } : null,
+    };
+  }
+  function audioFxFilter(fx) {
+    const params = audioFxParams(fx);
+    if (!params) return '';
+    const { bands, comp, limit } = params;
+    const filters = bands.map(({ filter, f, g, q }) => `${filter}=f=${f}:t=${q ? 'q' : 's'}:w=${q ?? 1}:g=${g}`);
+    if (comp) filters.push(`acompressor=threshold=${comp.thresholdGain}:ratio=${comp.ratio}:attack=${comp.attack}:release=${comp.release}:makeup=${comp.makeupGain}:knee=1:link=maximum:detection=peak`);
+    if (limit) filters.push(`alimiter=limit=${limit.ceilingGain}:attack=${limit.attack}:release=${limit.release}:level=0:latency=1`);
+    return filters.join(',');
+  }
   // Sound fades: a video clip's picture fades also fade its sound; afIn/afOut fade only the sound.
   function audioFade(it, lt) {
     const fi = Math.max(num(it.fadeIn, 0), num(it.afIn, 0)), fo = Math.max(num(it.fadeOut, 0), num(it.afOut, 0));
@@ -1299,10 +1345,17 @@
     const end = Math.min(count, Math.ceil(clamp(right, 0, width) / tileWidth));
     return { tileWidth, count, first, end };
   }
-  const filmstripSourceTime = (clip, time) => num(clip.in, 0) + srcAt(clip, clamp(time - clip.start, 0, clip.dur));
+  const clipSourceTime = (clip, local) => num(clip.in, 0) + srcAt(clip, clamp(local, 0, clip.dur));
+  const filmstripSourceTime = (clip, time) => clipSourceTime(clip, time - clip.start);
   const filmstripFrameIndex = (time, step, count) => count ? clamp(Math.floor(time / step), 0, count - 1) : -1;
   const filmstripSampleStep = duration => Math.max(1, Math.ceil(duration / 400));
   const ltAt = (it, so) => hasCurve(it) ? it.dur * fAtU(it.curve, so / it.curve.src) : so / num(it.speed, 1);
+  function clipTimelineTime(clip, sourceTime) {
+    const time = clip.start + ltAt(clip, sourceTime - num(clip.in, 0));
+    const end = clip.start + clip.dur;
+    // Keep times at or past the out-point inside the clip's exclusive end.
+    return time < end ? Math.max(clip.start, time) : Math.max(clip.start, end - 1e-6);
+  }
   function speechTimelineRegions(it, regions) {
     const from = num(it.in, 0), to = from + srcLen(it);
     return regions.flatMap(([a, b]) => {
@@ -1315,6 +1368,16 @@
     if (!hasCurve(it)) return num(it.speed, 1);
     const c = it.curve, u = uAtF(c, lt / it.dur);
     return c.src / it.dur * curveSpeed(c.pts, u) * curveTab(c).G;
+  }
+  function scrubGrain(clip, time, bufferDuration) {
+    const local = time - clip.start;
+    if (local < 0 || local >= clip.dur) return null;
+    const offset = clipSourceTime(clip, local);
+    if (offset < 0 || offset >= bufferDuration) return null;
+    const rate = clamp(rateAt(clip, local), 0.0625, 16);
+    const sourceEnd = Math.min(bufferDuration, clipSourceTime(clip, clip.dur));
+    const duration = Math.min(0.06, clip.dur - local, (sourceEnd - offset) / rate);
+    return duration > 0 ? { offset, rate, duration } : null;
   }
   // The part of a curved clip between local times a and b, as a new curve (resampled shape, its own source length).
   function subCurve(it, a, b) {
@@ -2637,7 +2700,8 @@
         extra: { scale, x: Math.round((pw - f.w * k) / 2 - m), y: Math.round((ph - f.h * k) / 2 - m) } };
     });
   }
-  Object.assign(api, { stabSettings, stabKey, recordPlacement, baseName, collectPlan, collectRewrite, resolveRelative, relinkMatches });
+  Object.assign(api, { clipSourceTime, clipTimelineTime, scrubGrain, AUDIO_FX_RANGES, audioFxSettings, audioFxParams, audioFxFilter,
+    stabSettings, stabKey, recordPlacement, baseName, collectPlan, collectRewrite, resolveRelative, relinkMatches });
   Object.assign(api, { buildShortProject, transcriptSentences, highlightCandidates, heuristicScore, pickHighlights, extractJson, parseHighlightRatings, highlightPrompt, transcriptWords, captionCues });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MaqtoShared = api;

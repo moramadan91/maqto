@@ -295,6 +295,8 @@ body > .bar {
 .clip .wf { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .clip .wf .duck-region { fill: var(--accent); opacity: .18; }
 .clip .wf .wv { fill: rgba(255, 255, 255, .38); }
+.clip .wf .wave-backdrop { fill: #0005; }
+.clip.k-video > span:not(.filmstrip-label) { position: relative; }
 .clip .wf .vln { fill: none; stroke: var(--text); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 .clip .vl { position: absolute; left: 8px; right: 8px; height: 8px; cursor: ns-resize; z-index: 2; }
 .clip span { padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; display: flex; align-items: center; gap: 5px; }
@@ -316,6 +318,7 @@ body > .bar {
 .endln { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--stroke-hi); pointer-events: none; z-index: 4; opacity: 0; transition: opacity .15s; }
 .endln.on { opacity: 1; }
 .ph { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--accent); pointer-events: none; z-index: 5; }
+#ruler { touch-action: none; }
 .bladeline { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--danger); pointer-events: none; z-index: 6; }
 
 /* modal, toast, ghost */
