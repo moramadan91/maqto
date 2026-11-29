@@ -11,3 +11,4 @@ Kadr_*.dmg
 
 # local AI model fixtures for dev tests
 .models/
+promo/maqto-promo.mp4
