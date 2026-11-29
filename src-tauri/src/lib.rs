@@ -1,3 +1,4 @@
+mod stabilize;
 mod depth;
 mod collect;
 mod scenes;
@@ -67,6 +68,23 @@ fn command(bin: &Path) -> Command {
         c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     c
+}
+
+fn background_command(bin: &Path) -> Command {
+    #[cfg(unix)]
+    if Path::new("/usr/bin/nice").is_file() {
+        let mut cmd = command(Path::new("/usr/bin/nice"));
+        cmd.args(["-n", "10"]).arg(bin);
+        return cmd;
+    }
+    #[allow(unused_mut)]
+    let mut cmd = command(bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+    }
+    cmd
 }
 
 fn tail(s: &str) -> String {
@@ -742,19 +760,7 @@ fn cancel_media_proxy(state: State<AppState>, job: String) {
 async fn gray_frames(args: Vec<String>, background: Option<bool>) -> R<tauri::ipc::Response> {
     tauri::async_runtime::spawn_blocking(move || {
         let ffmpeg = sidecar("ffmpeg");
-        let mut cmd = command(&ffmpeg);
-        if background == Some(true) {
-            #[cfg(unix)]
-            if Path::new("/usr/bin/nice").is_file() {
-                cmd = command(Path::new("/usr/bin/nice"));
-                cmd.args(["-n", "10"]).arg(&ffmpeg);
-            }
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x0800_4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
-            }
-        }
+        let mut cmd = if background == Some(true) { background_command(&ffmpeg) } else { command(&ffmpeg) };
         let out = cmd.args(&args).stdin(Stdio::null()).output().map_err(err)?;
         if !out.status.success() { return Err(tail(&String::from_utf8_lossy(&out.stderr))); }
         Ok(tauri::ipc::Response::new(out.stdout))
@@ -952,49 +958,6 @@ async fn speech_regions(app: AppHandle, path: String, threshold_db: Option<f64>,
         std::fs::rename(&tmp, &out).map_err(err)?;
         Ok(regions)
     }).await.map_err(err)?
-}
-
-/// Stabilize (vidstab, two passes) the whole source once per file and strength into a cached copy
-/// that then stands in for the original in both the preview and the export.
-#[tauri::command]
-async fn video_stab(app: AppHandle, srv: State<'_, Arc<MediaServer>>, path: String, level: u32, tone_map: Option<String>) -> R<String> {
-    use std::hash::{Hash, Hasher};
-    let (shk, smooth) = match level { 1 => (4, 10), 3 => (10, 45), _ => (7, 25) };
-    let meta = std::fs::metadata(&path).map_err(err)?;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    (&path, meta.len(), meta.modified().ok(), shk, smooth).hash(&mut h);
-    let tone_map = tone_map.filter(|s| !s.is_empty());
-    if let Some(filter) = &tone_map { filter.hash(&mut h); }
-    let key = format!("{:016x}", h.finish());
-    let dir = app.path().app_data_dir().map_err(err)?.join("stab");
-    std::fs::create_dir_all(&dir).map_err(err)?;
-    let out = dir.join(format!("{key}.mp4"));
-    if !out.exists() {
-        let (o, d) = (out.clone(), dir.clone());
-        tauri::async_runtime::spawn_blocking(move || -> R<()> {
-            // relative .trf name (cwd = cache dir): drive colons would need escaping inside the filter string
-            let trf = format!("{key}.trf");
-            let run = |a: Vec<String>| -> R<()> {
-                let r = command(&sidecar("ffmpeg")).current_dir(&d).args(&a).stdin(Stdio::null()).output().map_err(err)?;
-                if r.status.success() { Ok(()) } else { Err(tail(&String::from_utf8_lossy(&r.stderr))) }
-            };
-            let s = |x: &str| x.to_string();
-            let prefix = tone_map.as_ref().map(|f| format!("{f},")).unwrap_or_default();
-            run(vec![s("-hide_banner"), s("-y"), s("-i"), path.clone(), s("-vf"), format!("{prefix}vidstabdetect=shakiness={shk}:accuracy=15:result={trf}"), s("-f"), s("null"), s("-")])?;
-            let tmp = o.with_extension("part.mp4");
-            let mut args = vec![s("-hide_banner"), s("-y"), s("-i"), path.clone(), s("-vf"), format!("{prefix}vidstabtransform=input={trf}:smoothing={smooth}:optzoom=1:interpol=bicubic,unsharp=5:5:0.6:3:3:0.3"),
-                s("-c:v"), s("libx264"), s("-preset"), s("medium"), s("-crf"), s("16"), s("-pix_fmt"), s("yuv420p"), s("-c:a"), s("aac"), s("-b:a"), s("256k"),
-                s("-movflags"), s("+faststart")];
-            if tone_map.is_some() { args.extend(["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"].map(s)); }
-            args.push(tmp.to_string_lossy().into_owned());
-            run(args)?;
-            let _ = std::fs::remove_file(d.join(&trf));
-            std::fs::rename(&tmp, &o).map_err(err)
-        }).await.map_err(err)??;
-    }
-    let s = out.to_string_lossy().into_owned();
-    srv.allow(&s);
-    Ok(s)
 }
 
 fn remove_model_file(path: &Path) -> R<()> {
@@ -1431,7 +1394,7 @@ pub fn run() {
             translation::translation_run, translation::translation_cancel,
             piper::piper_ready, piper::piper_download, piper::piper_remove, piper::piper_cancel, piper::piper_synthesize,
             voice_clean::voice_clean_ready, voice_clean::voice_clean_download, voice_clean::voice_clean_remove, voice_clean::voice_clean_cancel,
-            probe, save_project, save_chapters, save_srt, save_png, save_timeline, read_timeline, open_project, recovery_path, work_begin, work_end, write_frame, export_run, loudness_measure, audio_fx, sync_multicam, speech_regions, video_stab, proxy_render, write_work, read_lut, lut_library, lut_add, lut_remove, sfx_library, sfx_import, overlay_library,
+            probe, save_project, save_chapters, save_srt, save_png, save_timeline, read_timeline, open_project, recovery_path, work_begin, work_end, write_frame, export_run, loudness_measure, audio_fx, sync_multicam, speech_regions, stabilize::video_stab, stabilize::cancel_video_stab, proxy_render, write_work, read_lut, lut_library, lut_add, lut_remove, sfx_library, sfx_import, overlay_library,
             cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, speech_to_text, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw
         ])
         .setup(|app| {

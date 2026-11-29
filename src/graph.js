@@ -122,6 +122,7 @@
       if (!fill && visual?.animatedStill) args.push('-i', visual.path);
       else if (m.kind === 'image') args.push('-loop', '1', '-framerate', String(fps), '-t', f3(it.dur), '-i', fill ? fill.path + '/000000000.png' : visual?.path || m.path);
       else if (fill) args.push('-f', 'concat', '-safe', '0', '-i', fill.manifest);
+      else if (visual?.wholeSource) args.push('-ss', f3(num(it.in, 0)), '-t', f3(S.srcLen(it)), '-i', visual.path);
       else if (visual) args.push('-i', visual.path);
       else if (o.rife && o.rife[it.id]) args.push('-i', o.rife[it.id]); // AI copy already covers [in, in + srcLen]
       else args.push('-ss', f3(num(it.in, 0)), '-t', f3(S.srcLen(it)), '-i', m.path);
@@ -190,7 +191,7 @@
         // RIFE's PNG frames are already tone-mapped. Its RGB-to-YUV encode uses the default BT.601 matrix.
         const color = fill || visual ? '' : ai ? (m.hdr ? 'zscale=min=170m:m=709' : '') : toneMap(m);
         const ch = visual?.animatedStill ? ['setpts=PTS-STARTPTS', `fps=${fps}`, `trim=duration=${it.dur.toFixed(8)}`]
-          : timeChain(it, fps, ai || !!fill || !!visual?.depth);
+          : timeChain(it, fps, ai || !!fill || !!visual?.depth || !!visual?.wholeSource);
         const isFilledVideo = fill && m.kind === 'video';
         if (isFilledVideo) {
           ch.splice(-1, 1, `fps=${fps}:round=up`, `trim=duration=${it.dur.toFixed(8)}`);
@@ -250,7 +251,7 @@
         if (it.logo && it.logo.on) { const b = S.logoBox(it.logo, m); ch.push(`delogo=x=${b.x * factor}:y=${b.y * factor}:w=${b.w * factor}:h=${b.h * factor}`); }
         if (S.hasKey(it)) { const K = it.chroma; ch.push('format=yuva444p', `chromakey=color=${String(K.color || '#00ff00').replace('#', '0x')}:similarity=${num(K.sim, 0.3).toFixed(3)}:blend=${num(K.blend, 0.1).toFixed(3)}`); }
         if (C.any) {
-          if (!visual || visual.depth) ch.push(`scale=${sourceSize}`);
+          if (!visual || visual.depth || visual.wholeSource) ch.push(`scale=${sourceSize}`);
           ch.push(`crop=${C.w * factor}:${C.h * factor}:${C.x * factor}:${C.y * factor}`);
         }
         if (it.flipH) ch.push('hflip');

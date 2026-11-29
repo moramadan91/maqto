@@ -3,6 +3,14 @@
   const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
+  const stabSettings = stab => ({
+    on: stab?.on === true,
+    smooth: clamp(Math.round(num(stab?.smooth, 10)), 1, 30),
+    zoom: stab?.zoom !== false,
+  });
+  const stabKey = ({ path, sourceKey, smooth, zoom, toneMap, vidstab }) =>
+    JSON.stringify([path, sourceKey ?? null, smooth, zoom, toneMap ?? null, vidstab ?? null]);
+
   // Filters. The first ones are plain slope/saturation grades (kept as they were for old projects);
   // the rest carry f(r,g,b) -> [r,g,b], baked with the clip's colour into its LUT (preview and export alike).
   const PRESETS = {
@@ -2629,7 +2637,7 @@
         extra: { scale, x: Math.round((pw - f.w * k) / 2 - m), y: Math.round((ph - f.h * k) / 2 - m) } };
     });
   }
-  Object.assign(api, { recordPlacement, baseName, collectPlan, collectRewrite, resolveRelative, relinkMatches });
+  Object.assign(api, { stabSettings, stabKey, recordPlacement, baseName, collectPlan, collectRewrite, resolveRelative, relinkMatches });
   Object.assign(api, { buildShortProject, transcriptSentences, highlightCandidates, heuristicScore, pickHighlights, extractJson, parseHighlightRatings, highlightPrompt, transcriptWords, captionCues });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MaqtoShared = api;

@@ -575,7 +575,7 @@ function depthVisual(it, m, project = P) {
     kind: animatedStill ? 'video' : m.kind, fps: clamp(animatedStill ? project.fps : m.fps || 30, 1, 240),
     dur: m.kind === 'video' ? S.srcLen(it) : it.dur };
 }
-const preparedVisual = (it, m, project = P) => depthVisual(it, m, project) || upscaleVisual(it, m);
+const preparedVisual = (it, m, project = P) => stabVisual(it, m) || depthVisual(it, m, project) || upscaleVisual(it, m);
 function depthStatus(it, m) {
   if (depthTask?.item === it) {
     const task = depthTask, pct = Math.round(task.p * 100);
@@ -1518,6 +1518,7 @@ async function syncMediaProxies(manualPath) {
       if (data.path || entry.file === knownFiles.get(m.path)) entry.file = data.path || undefined;
       if (manualProxies.delete(m.path)) { entry.manual = true; entry.failed = false; }
     }
+    if (fresh.length) { syncStabJobs(); paintStabStatus(); }
     proxyChanged();
     pumpMediaProxies();
   } catch (e) {
@@ -1595,7 +1596,7 @@ function elFor(it, visual = null) {
   el._sourceKey = m.sourceKey;
   el._restoreTime = replaced || !!visual;
   el._depth = !!visual?.depth;
-  el._preparedOrigin = visual && !visual.animatedStill ? num(it.in, 0) : 0;
+  el._preparedOrigin = visual && !visual.animatedStill && !visual.wholeSource ? num(it.in, 0) : 0;
   if (visual) el.muted = true;
   el._proxy = !!px;
   el._px = !!rp || !!visual?.animatedStill; // a retimed proxy plays timeline time; a plain one keeps source time
@@ -1625,7 +1626,7 @@ function tailFrame(it) {
   const px = !visual && mediaProxy(m);
   const id = it.id + (px ? '|proxy' : '');
   const lt = Math.max(0, it.dur - 0.5 / P.fps);
-  const at = visual?.depth ? depthLastFrame(visual) : (visual ? 0 : num(it.in, 0)) + S.srcAt(it, lt);
+  const at = visual?.depth ? depthLastFrame(visual) : (visual && !visual.wholeSource ? 0 : num(it.in, 0)) + S.srcAt(it, lt);
   const key = JSON.stringify([px || m.path, m.sourceKey, at]);
   let c = tails.get(id);
   if (c && c._key === key) return c._ok ? c : null;
@@ -1976,7 +1977,7 @@ function driveTails() {
     ]) {
       const cached = preparedVisual(it, media(it));
       if (!isV(it) && !cached?.animatedStill) continue;
-      if (cached) {
+      if (cached && !cached.wholeSource) {
         if (edge === '|h') {
           live.add(it.id + edge);
           tailEl(it.id + edge, it); // Warm the first cached frame before the clip begins.
@@ -2399,7 +2400,7 @@ function drawItem(ctx, it, time, ov, srcOv, flat, noFx, project = P) {
     const live = project === P || project === playbackProject;
     if (!(pv || tail || active(it, time))) return;
     if (m.adj) { drawAdj(ctx, it, pv ? ov.lt : time - it.start); return; }
-    const visual = live && (depthPicker?.item === it ? upscaleVisual(it, m) : preparedVisual(it, m, project));
+    const visual = live && (depthPicker?.item === it ? stabVisual(it, m) || upscaleVisual(it, m) : preparedVisual(it, m, project));
     if (live && TO === false && (visual || m).kind === 'video' && end - time < 2 && S.transOut(project, it)) tailFrame(it); // fetch ahead
     let src = srcOv || (m.fill ? fillCanvas(it, project.w, project.h) : (visual || m).kind === 'image' ? imgFor(visual || m)
       : live ? (tail ? tailSrc(it) : elFor(it, visual)) : null);
@@ -2407,7 +2408,7 @@ function drawItem(ctx, it, time, ov, srcOv, flat, noFx, project = P) {
       src = m.kind === 'image' ? imgFor(m) : elFor(it);
     }
     const fillLt = pv ? ov.lt : tail ? it.dur : time - it.start;
-    if (live && !objectEdit(it) && objectMode(it) === 'fill') {
+    if (live && !visual?.wholeSource && !objectEdit(it) && objectMode(it) === 'fill') {
       const cache = fillState(it, m)?.cache;
       if (cache) src = fillPreview(it, cache, fillLt) || src;
     }
@@ -4677,6 +4678,7 @@ function mirrorSel() {
 
 let binSig = '';
 function refresh() {
+  syncStabJobs();
   if (depthTask && (depthTask.project !== P || item(depthTask.item.id) !== depthTask.item)) stopDepth(depthTask);
   if (depthPicker && (depthPicker.project !== P || item(sel) !== depthPicker.item || depthPicker.item.hidden)) endDepthPick();
   if (upscaleTask?.item && (upscaleTask.project !== P || item(upscaleTask.item.id) !== upscaleTask.item)) stopUpscale(upscaleTask);
@@ -5030,9 +5032,7 @@ function inspector() {
     h.push(grp('blendSec', fld.select('blend', 'blendMode', ['normal', ...Object.keys(BLENDS)].map(x => [x, tr('bm_' + x)]), it) + `<p class="hint">${tr('blendHint')}</p>`));
     h.push(grp('fxSec', fld.select('fx.id', 'effect', [['', tr('fx_none')], ...S.FX.map(x => [x, tr('fx_' + x)])], it) +
       (S.fxOf(it) ? fld.range('fx.a', 'fxAmt', 0, 1, 0.01, it, 0.5) : '')));
-    if (media(it).kind === 'video') h.push(grp('stabSec', it.stabFrom ? `<button class="wide" id="stabOff">${icon('x')}${tr('stabOff')}</button>` :
-      fld.select('stabLvl', 'stabLvl', [[1, tr('stab1')], [2, tr('stab2')], [3, tr('stab3')]], { stabLvl: num(it.stabLvl, 2) }) +
-      (stabBusy.has(it.media) ? `<p class="hint work">${tr('stabWork')}</p>` : `<button class="wide" id="stabGo">${icon('vibrate')}${tr('stabGo')}</button>`) + `<p class="hint">${tr('stabHint')}</p>`));
+    if (stabMedia(it)) h.push(stabInspector(it));
     if (upscaleMedia(it)) h.push(depthInspector(it, media(it)), upscaleInspector(it, media(it)));
     if (it.track !== 'v1') h.push(trkBtns(it));
     if (!FM) h.push(`<div id="cropGrp">${grp('cropSec', `<div class="row2">${fld.range('crop.l', 'cropL', 0, 0.45, 0.01, it)}${fld.range('crop.r', 'cropR', 0, 0.45, 0.01, it)}</div>` +
@@ -5191,8 +5191,16 @@ function inspector() {
   if (upModel) upModel.onchange = () => setUpscale(it, { scale: upscaleScale(it), model: upModel.value });
   bind('#upscalePrepare', () => prepareUpscale(it).catch(e => toast(cleanErr(e))));
   bind('#upscaleCancel', () => stopUpscale(upscaleTask));
-  bind('#stabGo', () => stabilize(it));
-  bind('#stabOff', () => { snapshot(); it.media = it.stabFrom; delete it.stabFrom; dirty = true; refresh(); });
+  bind('#stabOff', () => setStabilize(it, { on: false }));
+  for (const control of $$('#inspBody [data-stab]')) {
+    control.onchange = () => {
+      const field = control.dataset.stab, focused = document.activeElement === control;
+      setStabilize(it, { [field]: control.type === 'checkbox' ? control.checked : +control.value });
+      if (focused) $(`#inspBody [data-stab="${field}"]`)?.focus({ preventScroll: true });
+    };
+    if (control.type === 'range') control.oninput = () => { $('#stabStrength').value = control.value; };
+  }
+  paintStabStatus();
   bind('#fillSwap',() => { snapshot(); const f = it.fill; [f.c1, f.c2, f.a1, f.a2] = [f.c2, f.c1, f.a2, f.a1]; dirty = true; refresh(); });
   bind('#colMatch', () => colorMatchPick(it));
 }
@@ -6889,25 +6897,127 @@ function rotateSel() {
   for (const it of its) { const r = num(it.rotate, 0) + 90; it.rotate = r > 180 ? r - 360 : r; }
   refresh();
 }
-// Stabilize: the source is processed once (video_stab, cached) and the clip switches to the steady copy;
-// "remove" switches back. The original stays in the bin.
-const stabBusy = new Set();
-async function stabilize(it) {
-  const m = media(it), from = it.media, lvl = num(it.stabLvl, 2);
-  if (stabBusy.has(from)) return;
-  stabBusy.add(from); inspector();
-  try {
-    const path = await inv('video_stab', { path: m.path, level: lvl, toneMap: G.toneMap(m) || null });
-    const [id] = addToBin(await inv('probe', { paths: [path] }));
-    if (!id) throw new Error('probe');
-    P.media[id].name = m.name.replace(/\.[^.]+$/, '') + ' · ' + tr('stabTag');
-    snapshot();
-    for (const x of P.items) if (x.media === from && (x.id === it.id || msel.has(x.id))) { x.stabFrom = from; x.media = id; }
-    dirty = true; toast(tr('stabDone'));
-  } catch (e) { toast(tr('stabFail') + ': ' + cleanErr(e)); }
-  stabBusy.delete(from);
-  refresh();
+const stabJobs = new Map();
+let stabVidstab = null;
+let exportStab = null;
+const isStabMedia = (it, m) => m?.kind === 'video' && m.path && !m.angles && !it.audioOnly;
+const stabMedia = it => isStabMedia(it, media(it));
+function stabRequest(it, m) {
+  if (!it?.stab?.on || !isStabMedia(it, m)) return null;
+  const { smooth, zoom } = S.stabSettings(it.stab);
+  return { path: m.path, sourceKey: m.sourceKey, smooth, zoom, toneMap: G.toneMap(m) || null };
 }
+function stabState(req) {
+  // FFmpeg's variant is fixed for this session, and pending jobs have no variant yet.
+  return stabJobs.get(S.stabKey({ ...req, vidstab: stabVidstab })) ?? stabJobs.get(S.stabKey(req));
+}
+function stabVisual(it, m) {
+  const req = stabRequest(it, m), state = req && stabState(req);
+  if (!state?.path) return null;
+  return { ...m, path: state.path, hdr: false, wholeSource: true };
+}
+function ensureStab(req, retry = false) {
+  const key = S.stabKey(req), previous = stabState(req);
+  if (previous && !previous.cancelled && !(retry && previous.error)) return previous;
+  const state = { job: uid(), p: 0, pending: true };
+  stabJobs.set(key, state);
+  state.wait = inv('video_stab', { request: req, job: state.job }).then(({ path, vidstab }) => {
+    if (state.cancelled) return;
+    stabVidstab = vidstab;
+    stabJobs.delete(key);
+    stabJobs.set(S.stabKey({ ...req, vidstab }), state);
+    state.path = path;
+  }, e => { state.error = cleanErr(e); }).finally(() => {
+    state.pending = false;
+    paintStabStatus();
+    needsDraw = true;
+  });
+  return state;
+}
+function syncStabJobs() {
+  const used = new Set();
+  for (const it of P.items) {
+    const req = !offline.has(it.media) && stabRequest(it, media(it));
+    if (req) used.add(ensureStab(req));
+  }
+  for (const [key, state] of stabJobs) {
+    if (used.has(state) || exportStab?.state === state || !state.pending) continue;
+    state.cancelled = true;
+    stabJobs.delete(key);
+    inv('cancel_video_stab', { job: state.job }).catch(e => toast(cleanErr(e)));
+  }
+}
+async function prepareExportStab(req) {
+  const state = ensureStab(req, true);
+  if (state.path) return;
+  const abort = new AbortController();
+  exportStab = { state, abort };
+  progress(tr('stabWork', { p: Math.round(state.p * 100) }), state.p);
+  try {
+    await Promise.race([state.wait, new Promise(resolve => abort.signal.addEventListener('abort', resolve, { once: true }))]);
+    if (abort.signal.aborted) throw new Error('cancelled');
+    if (!state.path) throw new Error(tr('stabFail') + ' · ' + state.error);
+  } finally {
+    exportStab = null;
+    syncStabJobs();
+  }
+}
+TA.event.listen('video-stab-progress', ({ payload: { job, p } }) => {
+  const state = [...stabJobs.values()].find(s => s.job === job);
+  if (!state) return;
+  state.p = p;
+  paintStabStatus();
+  if (exportStab?.state === state && !cancelled) progress(tr('stabWork', { p: Math.round(p * 100) }), p);
+});
+function setStabilize(it, settings) {
+  if (!stabMedia(it)) throw new Error(tr('aiPickVideo'));
+  const old = S.stabSettings(it.stab);
+  const next = S.stabSettings({ ...old, ...settings });
+  // Keep the clip and its revert link intact if the original media is missing.
+  if (it.stabFrom && !P.media[it.stabFrom]) return old;
+  if (!it.stabFrom && old.on === next.on && old.smooth === next.smooth && old.zoom === next.zoom) return old;
+  snapshot();
+  if (it.stabFrom) it.media = it.stabFrom;
+  delete it.stabFrom;
+  it.stab = next;
+  const req = stabRequest(it, media(it));
+  if (req && !offline.has(it.media)) ensureStab(req, true);
+  refresh();
+  return next;
+}
+function stabInspector(it) {
+  if (it.stabFrom) return grp('stabSec', `<button class="wide" id="stabOff">${tr('stabOff')}</button>`);
+  const { on, smooth, zoom } = S.stabSettings(it.stab);
+  return `<div class="grp"><label class="sam-field"><input type="checkbox" data-stab="on"${on ? ' checked' : ''}>${tr('stabSec')}</label>
+    ${on ? `<label class="f"><span>${tr('stabLvl')}<output id="stabStrength" aria-hidden="true">${smooth}</output></span><input type="range" data-stab="smooth" min="1" max="30" value="${smooth}"></label>
+      <label class="sam-field"><input type="checkbox" data-stab="zoom"${zoom ? ' checked' : ''}>${tr('stabZoom')}</label>
+      <div id="stabStatus"></div>` : ''}</div>`;
+}
+function paintStabStatus() {
+  const host = $('#stabStatus'), it = item(sel);
+  if (!host || !it) return;
+  const req = stabRequest(it, media(it)), state = req && stabState(req);
+  if (!state) { host.replaceChildren(); return; }
+  const pct = Math.round(state.p * 100), bar = host.querySelector('[role=progressbar]');
+  if (state.pending && bar) {
+    bar.style.setProperty('--p', state.p);
+    bar.setAttribute('aria-valuenow', pct);
+    bar.querySelector('em').textContent = tr('stabWork', { p: pct });
+    return;
+  }
+  host.innerHTML = state.pending
+    ? `<div class="pxb insp" role="progressbar" aria-label="${tr('stabSec')}" aria-valuenow="${pct}" style="--p:${state.p}"><i></i><em>${tr('stabWork', { p: pct })}</em></div><button class="wide" data-stab-cancel>${tr('cancel')}</button>`
+    : state.path ? `<p class="hint">${tr('stabDone')}</p>`
+    : `<p class="hint">${tr('stabFail')} · ${esc(state.error || '')}</p><button class="wide" data-stab-retry>${tr('stabRetry')}</button>`;
+}
+$('#inspBody').addEventListener('click', e => {
+  const it = item(sel);
+  if (e.target.closest('[data-stab-cancel]') && it) setStabilize(it, { on: false });
+  if (e.target.closest('[data-stab-retry]') && it) {
+    const req = stabRequest(it, media(it));
+    if (req) { ensureStab(req, true); paintStabStatus(); }
+  }
+});
 function addToBin(res) {
   const added = [];
   for (const m of res.ok) {
@@ -7776,6 +7886,7 @@ function showWhatsNew(steps, version, current) {
 function showWhatsNewTarget(step) {
   if (step.id === 'interchange') return exportTimelineDialog();
   if (step.panel) revealPanel(step.panel);
+  if (step.id === 'stabilize' && stabMedia(item(sel))) { inspTab = 'tVideo'; inspector(); }
   if ((step.id === 'fonts' || step.id === 'textPresets') && sel && item(sel) && isText(item(sel))) { inspTab = 'tText'; inspector(); }
   const control = step.target && $(step.target);
   const target = control?.getClientRects().length ? control : null;
@@ -7919,7 +8030,7 @@ function preparedRaster(it, m, times, visuals, localTimes) {
   const visual = visuals[it.id];
   if (!visual) return [m, times, 1280];
   const last = visual.depth ? depthLastFrame(visual) : Math.max(0, visual.dur - 1 / (visual.fps || 30));
-  const seek = visual.animatedStill ? localTimes : times.map(time => time - num(it.in, 0));
+  const seek = visual.animatedStill ? localTimes : visual.wholeSource ? times : times.map(time => time - num(it.in, 0));
   return [visual, seek.map(time => clamp(time, 0, last)), 2160];
 }
 async function renderGlTrans(project, work, fps, fills, visuals) {
@@ -8121,6 +8232,7 @@ function cancelExport() {
   if (cancelled) return;
   cancelled = true;
   if (exportFill) exportFill.cancel();
+  exportStab?.abort.abort();
   if (upscaleTask?.export) stopUpscale(upscaleTask);
   modalAudioPrep?.abort();
   if (exportChild) exportCancel = inv('cancel').catch(e => toast(cleanErr(e)));
@@ -8543,7 +8655,10 @@ async function doExport(source, settings, paths, queued = false) {
         checkCancelled();
         const m = media(it, project);
         if (it.audioOnly || it.hidden || !m) continue;
-        let fill = fillState(it, m, true);
+        const req = !offline.has(it.media) && stabRequest(it, m);
+        if (req) await prepareExportStab(req);
+        const stabilized = stabVisual(it, m);
+        let fill = !stabilized && fillState(it, m, true);
         if (fill) {
           if (fill.cancelled) fill = fillState(it, m, true, true);
           exportFill = fill;
@@ -8554,7 +8669,8 @@ async function doExport(source, settings, paths, queued = false) {
             if (!fills[it.id]) throw new Error(fillError(fill));
           } finally { exportFill = null; }
         }
-        if (!fill) {
+        if (stabilized) visuals[it.id] = stabilized;
+        else if (!fill) {
           await upscaleState(it, m)?.wait;
           await depthState(it, m, project)?.wait;
           const depth = depthVisual(it, m, project);
@@ -9548,9 +9664,9 @@ async function openPath(f, asked) {
   openGrp = null; setSelection([]); t = 0; dirty = false;
   lastAuto = JSON.stringify(P); clearRecovery();
   undoStack.length = redoStack.length = 0;
+  offline = new Set(r.missingIds);
   syncSettings();
   refresh();
-  offline = new Set(r.missingIds);
   if (offline.size) relinkDialog();
 }
 
@@ -9559,6 +9675,8 @@ async function scanOffline() {
   const ids = Object.keys(P.media).filter(id => P.media[id].path);
   const gone = new Set((await inv('collect_sizes', { paths: ids.map(id => P.media[id].path) }).catch(() => ({ missing: [] }))).missing);
   offline = new Set(ids.filter(id => gone.has(P.media[id].path)));
+  syncStabJobs();
+  paintStabStatus();
   needsDraw = true;
 }
 function drawOffline(ctx, it, project) {
@@ -9912,6 +10030,12 @@ function jumpMarker(dir) {
 }
 const frameDur = () => 1 / P.fps;
 const COMMANDS = {
+  stabilizeClip: { label: 'stabCommand', group: 'g_timeline', default: [], run: () => {
+    const it = item(sel);
+    if (!stabMedia(it)) return toast(tr('aiPickVideo'));
+    setStabilize(it, { on: true });
+    openAIInspector('tVideo', '[data-stab="on"]');
+  } },
   ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [
     'multicam' + (i + 1), { group: 'wsMulticam', label: 'mcAngle' + (i + 1), default: [String(i + 1)],
       context: () => !!activeMulticam(), when: e => !e.repeat, run: () => chooseMulticamAngle(i) },
@@ -10766,6 +10890,8 @@ async function queueShorts(made) {
 const aiText = key => ({ ar: I18N.ar[key], en: I18N.en[key] });
 const bundledAI = { license: null, size: null, ready: () => true };
 const AI_TOOLS = [
+  { id: 'stabilize', icon: 'scan', name: aiText('stabSec'), desc: aiText('stabHint'), ...bundledAI,
+    run: it => stabMedia(it) ? openAIInspector('tVideo', '[data-stab="on"], #inspBody #stabOff') : toast(tr('aiPickVideo')) },
   { id: 'scenes', icon: 'film', name: aiText('scenesTitle'), desc: aiText('scenesDesc'),
     model: 'TransNetV2', license: 'MIT', size: '31 MB', ...scenesModel,
     run: it => {
@@ -10984,6 +11110,9 @@ const MCP_TOOLS = [
     focus: { type: ['object', 'null'], description: 'Normalized source coordinates x and y and source time in seconds. Null selects auto focus.',
       properties: { x: { type: 'number', minimum: 0, maximum: 1 }, y: { type: 'number', minimum: 0, maximum: 1 }, time: { type: 'number', minimum: 0 } }, required: ['x', 'y', 'time'] },
   }, ['id']],
+  ['stabilize_clip', 'Set whole-source video stabilization on a clip. Strength is the smoothing window in frames.', {
+    id: { type: 'string' }, on: { type: 'boolean' }, smooth: { type: 'integer', minimum: 1, maximum: 30 }, zoom: { type: 'boolean' },
+  }, ['id', 'on']],
   ['upscale_clip', 'Prepare an upscaled video or image clip. Install Real-ESRGAN in AI Tools first. Set scale to 0 to turn it off.', {
     id: { type: 'string' }, scale: { type: 'integer', enum: [0, 2, 4] }, model: { type: 'string', enum: ['footage', 'animation'] },
   }, ['id', 'scale']],
@@ -11108,6 +11237,10 @@ const MCP = {
     const depth = depthSettings({ depth: { ...depthSettings(it), ...settings } });
     return { id, ...await prepareDepth(it, depth, false) };
   },
+  stabilize_clip: ({ id, on, smooth, zoom }) => {
+    const settings = { on, ...(smooth == null ? {} : { smooth }), ...(zoom == null ? {} : { zoom }) };
+    return { id, ...setStabilize(item(id), settings) };
+  },
   upscale_clip: async ({ id, scale, model }) => {
     const it = item(id);
     if (!upscaleMedia(it)) throw new Error(tr('upscalePick'));
@@ -11186,7 +11319,7 @@ const MCP = {
   export: async a => { setPlaying(false); await doExport(P, { k: 1, fps: a.fps || P.fps, codec: 'h264', quality: 'rec' }, { video: a.path }); return { path: a.path, exists: await inv('path_exists', { path: a.path }) }; },
   export_timeline: a => writeTimeline(a.format, a.path),
 };
-const MCP_NO_SNAPSHOT = new Set(['get_project', 'get_object_mask', 'remove_object', 'upscale_clip', 'depth_effects', 'catalog', 'preview', 'play', 'undo', 'export', 'export_timeline', 'generate_ducking', 'remove_silences', 'transcript_cut', 'translate_captions', 'voice_over']);
+const MCP_NO_SNAPSHOT = new Set(['get_project', 'get_object_mask', 'remove_object', 'upscale_clip', 'stabilize_clip', 'depth_effects', 'catalog', 'preview', 'play', 'undo', 'export', 'export_timeline', 'generate_ducking', 'remove_silences', 'transcript_cut', 'translate_captions', 'voice_over']);
 async function mcpCall(method, p) {
   if (method === 'ping') return {};
   if (method === 'tools/list') return { tools: MCP_TOOLS };

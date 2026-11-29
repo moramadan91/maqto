@@ -14,6 +14,20 @@ const vm = require('node:vm');
 const { buildArgs, concatText, chapterMetadata, atempo, loudnormFilter, LOUDNESS_TARGETS, ENCODERS } = require('../src/graph');
 const writeConcat = (d, list, fps) => { const f = path.join(d, 'text.ffconcat'); fs.writeFileSync(f, concatText(list, fps)); return f; };
 
+{
+  assert.deepStrictEqual(S.stabSettings(), { on: false, smooth: 10, zoom: true });
+  assert.deepStrictEqual(S.stabSettings({ on: true, smooth: 2.5, zoom: false }), { on: true, smooth: 3, zoom: false });
+  assert.strictEqual(S.stabSettings({ smooth: -1 }).smooth, 1);
+  assert.strictEqual(S.stabSettings({ smooth: 100 }).smooth, 30);
+  const req = { path: '/clips/phone.mp4', sourceKey: 'mtime-a', smooth: 10, zoom: true, toneMap: null };
+  const key = S.stabKey(req);
+  assert.strictEqual(key, S.stabKey({ ...req, in: 4, dur: 1 }));
+  for (const change of [{ path: '/clips/other.mp4' }, { sourceKey: 'mtime-b' }, { smooth: 11 }, { zoom: false }, { toneMap: 'hdr' }]) {
+    assert.notStrictEqual(key, S.stabKey({ ...req, ...change }));
+  }
+  assert.deepStrictEqual(WN.pendingSteps(WN.WHATS_NEW, '1.0.43', '1.0.44').map(step => step.id), ['stabilize']);
+}
+
 // Filmstrip geometry and the fixed source-media sampling grid.
 {
   const layout = S.filmstripTiles(245, 54, 16 / 9);
@@ -857,6 +871,47 @@ console.log('Video scope assertions passed');
 // real export
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maqto-test-'));
 const run = (bin, a) => execFileSync(bin, a, { stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+{
+  const source = path.join(dir, 'shaky.mp4'), vidstab = path.join(dir, 'vidstab.mp4');
+  const deshake = path.join(dir, 'deshake.mp4'), out = path.join(dir, 'stabilized-export.mp4');
+  run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=352x256:r=12:d=1.5',
+    '-f', 'lavfi', '-i', 'sine=f=440:d=1.5', '-vf', 'crop=320:240:x=16+10*sin(n*2):y=8+6*cos(n*2)',
+    '-c:v', 'libx264', '-c:a', 'aac', source]);
+  const videoArgs = ['-v', 'error', '-filter_threads', '2', '-threads', '2', '-i', source, '-map', '0:V:0', '-an'];
+  const ffmpegInWorkDir = args => execFileSync(ffmpeg, args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  const prep = 'format=yuv420p,pad=ceil(iw/2)*2:ceil(ih/2)*2';
+  const enc = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-threads', '2',
+    '-map_chapters', '-1', '-fps_mode', 'passthrough', '-enc_time_base:v', '-1', '-movflags', '+faststart'];
+  const probe = file => JSON.parse(run(ffprobe, ['-v', 'error', '-show_streams', '-of', 'json', file])).streams;
+  const verify = file => {
+    assert.ok(fs.statSync(file).size > 0);
+    const streams = probe(file);
+    assert.strictEqual(streams.length, 1);
+    assert.deepStrictEqual([streams[0].width, streams[0].height], [320, 240]);
+    assert.strictEqual(Number(streams[0].duration), Number(probe(source)[0].duration));
+  };
+  const filters = run(ffmpeg, ['-hide_banner', '-filters']);
+  if (/\bvidstabdetect\b/.test(filters) && /\bvidstabtransform\b/.test(filters)) {
+    ffmpegInWorkDir([...videoArgs, '-vf', `${prep},vidstabdetect=result=motion.trf`, '-fps_mode', 'passthrough', '-f', 'null', '-']);
+    ffmpegInWorkDir([...videoArgs, '-vf', `${prep},vidstabtransform=input=motion.trf:smoothing=10:zoom=0:optzoom=1:interpol=bicubic`, ...enc, vidstab]);
+    verify(vidstab);
+  }
+  ffmpegInWorkDir([...videoArgs, '-vf', `${prep},deshake=rx=16:ry=16:edge=mirror:search=less,crop=w='iw-2*min(16,trunc(iw/10)*2)':h='ih-2*min(16,trunc(ih/10)*2)',scale=320:240:flags=bicubic,setsar=1`, ...enc, deshake]);
+  verify(deshake);
+  const stabilized = fs.existsSync(vidstab) ? vidstab : deshake;
+  const project = { w: 320, h: 240, fps: 12, tracks: [{ id: 'v1', kind: 'video' }],
+    media: { m: { path: source, kind: 'video', w: 320, h: 240, dur: 1.5, hasAudio: true } },
+    items: [{ id: 'clip', media: 'm', track: 'v1', start: 0, in: 0.5, dur: 0.75 }] };
+  const { args } = buildArgs(project, { out, visuals: { clip: { path: stabilized, wholeSource: true } } });
+  const inputs = args.flatMap((arg, i) => arg === '-i' ? [args.slice(i - 4, i + 2)] : []);
+  for (const [i, file] of [stabilized, source].entries()) {
+    assert.deepStrictEqual(inputs[i], ['-ss', '0.500', '-t', '0.750', '-i', file]);
+  }
+  run(ffmpeg, args);
+  assert.deepStrictEqual(probe(out).map(stream => stream.codec_type), ['video', 'audio']);
+  assert.strictEqual(Number(probe(out)[0].duration), 0.75);
+  console.log('Stabilization filters, duration, and export from the stabilized video and original audio passed');
+}
 {
   const input = path.join(dir, 'reframe-source.mp4'), out = path.join(dir, 'reframe-out.mp4');
   run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=192x108:r=8:d=2,drawbox=x=96:w=96:h=108:c=blue:t=fill',

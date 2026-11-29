@@ -8,6 +8,9 @@
   const path = (d, attr = '') => `<path d="${d}" ${attr}/>`;
   const bars = (heights, x, y, gap, attr = '') => heights.map((h, i) => path(`M${x + i * gap} ${y - h}v${2 * h}`, attr)).join('');
   const scenes = {
+    stabilize: () => rect(59, 60, 97, 80, 'opacity=".45" transform="rotate(-11 107 100)"') +
+      rect(59, 60, 97, 80, 'transform="rotate(8 107 100)"') + path('M169 100h23m-7-7 7 7-7 7') +
+      rect(205, 60, 97, 80, accent) + path('M216 124l22-25 17 14 14-25 23 36', accent),
     filmstrip: () => rect(45, 53, 270, 74, accent) +
       [50, 138, 226].map((x, i) => path(`M${x + 4} 113l22-${18 + i * 6} 14 11 14-20 23 ${27 + i * 6}`)).join('') +
       path('M135 53v74m90-74v74M45 146h270', accent) + bars([4, 8, 5, 10, 7, 4, 9, 5], 65, 146, 12),
@@ -200,6 +203,14 @@
         where: { ar: 'التايملاين ← شريط إطارات الفيديو', en: 'Timeline → Filmstrip' },
         ar: { title: 'إطارات الفيديو على التايملاين', body: 'شوف اللقطات جوّه كليبات الفيديو والصور وهي على التايملاين. اضغط على زر شريط إطارات الفيديو عشان ترجع للمسارات المدمجة.' },
         en: { title: 'Timeline filmstrips', body: 'See frames directly on video and image clips. Use the Filmstrip button to switch back to compact lanes.' } },
+    ],
+  }, {
+    version: '1.0.44',
+    steps: [
+      { id: 'stabilize', icon: 'scan', art: art('stabilize'), target: '[data-stab="on"]', panel: 'insp',
+        where: { ar: 'اختار كليب فيديو ← الخصائص ← فيديو ← تثبيت الفيديو', en: 'Select a video clip → Inspector → Video → Stabilize' },
+        ar: { title: 'تثبيت الفيديو', body: 'قلّل اهتزاز الكاميرا في لقطات الموبايل. ظبّط القوة واستخدم التكبير التلقائي عشان تخفي الحواف.' },
+        en: { title: 'Video stabilization', body: 'Steady shaky phone footage. Adjust the strength and use Auto-zoom to hide the edges.' } },
     ],
   }];
 
