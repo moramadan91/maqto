@@ -238,7 +238,7 @@ function measure() {
 
 /* ===== timeline: 120 BPM, 12 bars, 24s ===== */
 const DUR = 24;
-window.seek = function (t) {
+const seekSrc = function (t) {
   const pain = t < 6.2;
   $('#tint').style.background = pain ? `radial-gradient(900px 900px at 50% 52%, rgba(229,72,77,${.16 * P(t, 2, 3)}), transparent 70%)` : `radial-gradient(900px 900px at 50% ${50 + 6 * Math.sin(t * .4)}%, rgba(92,211,198,.10), transparent 70%)`;
   $('#pat').style.opacity = t > 7.8 ? .05 : 0; $('#pat').style.backgroundPosition = `${t * 18}px ${-t * 30}px`;
@@ -249,7 +249,7 @@ window.seek = function (t) {
   if (t < 2.1) {
     const [ar, en] = $$('.row', s1);
     rise(ar, t, 0.0, { st: BEAT, wt: [250, 950], z: .45, w: 18, b: 14, out: 1.72 });
-    rise(en, t, 1.15, { st: .05, out: 1.72 });
+    rise(en, t, 1.1, { st: .03, out: 1.72 });
     tf($('.pair', s1), { s: lerp(1, 1.05, P(t, 0, 2)) });
     if (t >= 1.45 && t < 2.0) {
       const k = spring(t - 1.45, .5, 18), press = t > 1.85 && t < 1.97 ? .06 : 0, r = M.btn, s = k * (1 - press);
@@ -326,7 +326,7 @@ window.seek = function (t) {
     slam(ar, t, 8.5, { st: .14, from: 2.2 });
     rise(en, t, 8.78, { st: .08 });
     $$('.chip', s4).forEach((c, i) => {
-      const ti = 9.0 + i * .25, k = spring(t - ti, .5, 17), side = i % 2 ? 1 : -1, sq = squash(t, ti + .15, .08);
+      const ti = 8.95 + i * .15, k = spring(t - ti, .5, 17), side = i % 2 ? 1 : -1, sq = squash(t, ti + .15, .08);
       c.style.visibility = t >= ti ? 'inherit' : 'hidden';
       tf(c, { x: (1 - k) * 900 * side, r: (1 - k) * 12 * side, sx: 1 + sq, sy: 1 - sq, b: cl(1 - k) * 20 });
     });
@@ -417,7 +417,7 @@ window.seek = function (t) {
     $$('.screen img', f4).forEach((im, i) => { const on = t >= IT[i] && (i === 3 || t < IT[i + 1]); im.style.visibility = on ? 'inherit' : 'hidden'; im.style.transform = `scale(${i === 0 ? 1 : lerp(1.3, 1, spring(t - IT[i], .6, 16))})`; });
     $('.tealfill', f4).style.clipPath = `circle(${75 * eo(P(t, 17.72, 17.95))}% at 50% 50%)`;
     $$('.tool', f4).forEach((c, i) => {
-      const ti = 16.3 + i * .22, k = spring(t - ti, .5, 17), side = i % 2 ? 1 : -1, sq = squash(t, ti + .15, .09), suck = ei(P(t, 17.6, 17.85));
+      const ti = 16.3 + i * .18, k = spring(t - ti, .5, 17), side = i % 2 ? 1 : -1, sq = squash(t, ti + .15, .09), suck = ei(P(t, 17.6, 17.85));
       const cx = (i % 2 ? 690 : 60) + 165, cy = TY[i] + 59;
       c.style.visibility = t >= ti && suck < 1 ? 'inherit' : 'hidden';
       tf(c, { x: (1 - k) * 700 * side + (540 - cx) * suck, y: (383 - cy) * suck + Math.sin(t * 2.2 + i) * 6, r: (1 - k) * 16 * side + side * 2, sx: (1 + sq) * (1 - suck * .8), sy: (1 - sq) * (1 - suck * .8), b: cl(1 - k) * 18 });
@@ -443,7 +443,7 @@ window.seek = function (t) {
     k4.style.visibility = t >= 19.0 ? 'inherit' : 'hidden';
     k4.style.fontWeight = Math.round(lerp(200, 1000, eo(P(t, 19.0, 19.45))));
     tf(k4, { s: lerp(3.2, 1, kk) * (1 + z * 6), sx: 1 + sq, sy: 1 - sq, o: 1 - z, b: cl(1 - kk) * 20 + z * 10 });
-    $$('.pills .w', f5).forEach((w, i) => { const ti = 19.25 + i * .08, k = spring(t - ti, .5, 18), e = ei(P(t, 19.7 + i * .03, 19.92 + i * .03)); w.style.transform = `translateY(${(1 - k) * 120 - e * 130}%)`; });
+    $$('.pills .w', f5).forEach((w, i) => { const ti = 19.15 + i * .06, k = spring(t - ti, .5, 18), e = ei(P(t, 19.7 + i * .03, 19.92 + i * .03)); w.style.transform = `translateY(${(1 - k) * 120 - e * 130}%)`; });
   }
   if (t >= 19.85 && t < 20.45) { const k = spring(t - 19.85, .62, 13); shuttle(lr(M.bar, M.url, k), { rad: lerp(13, 60, cl(k)) }); } // the full bar becomes the URL pill
   /* --- CTA --- */
@@ -477,7 +477,25 @@ window.SFX = [
   // 120 BPM pulse: kick on beats 1 and 3, hat on the off-beats; out for the drop bar and the end hold
   ...Array.from({ length: 44 }, (_, b) => b).filter(b => b >= 4 && (b < 12 || b >= 16)).flatMap(b => [...(b % 2 === 0 ? [['kick', b * BEAT]] : []), ['hat', b * BEAT + BEAT / 2]]),
 ];
-window.DUR = DUR;
+/* reading holds: [source time, seconds to hold]. Source time freezes while the frame breathes. */
+const HOLDS = [[1.44, .9], [2.35, 1.0], [5.8, 1.8], [7.08, .9], [9.58, 2.0], [10.56, .5], [11.7, 1.4], [12.62, .6], [13.78, 1.6],
+  [14.45, .7], [14.95, .7], [15.45, .7], [15.76, .9], [17.56, 1.6], [19.65, 1.5]];
+const TAIL = 2.5; // extra time on the CTA
+const outOf = s => s + HOLDS.filter(h => h[0] < s).reduce((a, h) => a + h[1], 0);
+const OUT_DUR = outOf(DUR) + TAIL;
+window.seek = function (T) {
+  let t = T, breath = 0;
+  for (const [s, d] of HOLDS) { const o = outOf(s); if (T >= o + d) t -= d; else if (T >= o) { t = s; breath = Math.sin(Math.PI * (T - o) / d); break; } else break; }
+  seekSrc(t);
+  const z = `scale(${1 + .014 * breath})`;
+  SC.style.transform = z; FX.style.transform = z;
+};
+const SRC_SFX = window.SFX.filter(c => c[0] !== 'kick' && c[0] !== 'hat').map(([n, s]) => [n, outOf(s)]);
+// pulse runs in output time so it keeps going through the holds; drops out for the blade cut
+const dropA = outOf(6.0) - .05, dropB = outOf(7.85);
+for (let b = 4; b * BEAT < OUT_DUR - 1; b++) { const x = b * BEAT; if (x >= dropA && x < dropB) continue; if (b % 2 === 0) SRC_SFX.push(['kick', x]); SRC_SFX.push(['hat', x + BEAT / 2]); }
+window.SFX = SRC_SFX;
+window.DUR = OUT_DUR;
 window.ready = false;
 document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => { })))).then(() => { measure(); seek(0); window.ready = true; });
 </script>
