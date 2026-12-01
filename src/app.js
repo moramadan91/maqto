@@ -401,6 +401,12 @@ const isText = it => it && it.type === 'text';
 const active = (it, time) => time >= it.start && time < it.start + it.dur;
 const kindOf = it => (isText(it) ? 'text' : media(it).kind);
 const total = () => S.projectDur(P);
+// Inside an open group only its clips play (and preview), from its first clip to its last.
+const playSource = () => openGrp ? { ...P, items: P.items.filter(i => i.grp === openGrp) } : P;
+const playSpan = () => {
+  const g = openGrp && S.groupSpan(P.items.filter(i => i.grp === openGrp));
+  return g ? { start: g.start, end: g.start + g.dur } : { start: 0, end: total() };
+};
 const markerTimes = () => P.markers.map(m => m.time);
 const fmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60), x = Math.floor(s % 60), f = Math.floor((s % 1) * P.fps + 1e-6); return `${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}:${String(f).padStart(2, '0')}`; };
 const renderOrder = (pr, kind) => pr.tracks.filter(x => x.kind === kind).map(x => x.id).reverse();
@@ -1786,7 +1792,7 @@ function pauseMedia(el) {
   el._retryPlay = 0;
   if (!el.paused) el.pause();
 }
-function syncMedia(project = S.expandMulticam(P)) {
+function syncMedia(project = S.expandMulticam(playSource())) {
   playbackProject = project;
   // One controller per element: the active piece, else the next one coming up.
   const ctl = new Map();
@@ -1992,7 +1998,7 @@ function stopScrubAudio() {
 }
 function waScrub() {
   if (playing || exporting || queueRunning || AC?.state !== 'running' || !lsGet(scrubKey, true)) return;
-  const project = S.expandMulticam(P), now = AC.currentTime;
+  const project = S.expandMulticam(playSource()), now = AC.currentTime;
   for (const it of project.items) {
     const m = media(it, project);
     if (!active(it, t) || !G.audible(project, it) || offline.has(it.media)) continue;
@@ -3074,7 +3080,7 @@ function draw() {
   let ap = animPreview && item(animPreview.id);
   if (animPreview && (!ap || ap.id !== sel || inspTab !== 'tAnim')) { animPreview = null; ap = null; }
   textBoxes.clear();
-  const vt = visibleTexts(P, t);
+  const vt = visibleTexts(playbackProject ?? P, t);
   const render = ctx => drawVisual(ctx, t, ap && !isText(ap) ? { id: ap.id, lt: animPreviewLt(ap) } : null, tid => {
     for (const it of vt) if (it.track === tid && (!ap || it.id !== ap.id)) drawTextItem(ctx, P, it, t - it.start);
     if (ap && isText(ap) && ap.track === tid) drawTextItem(ctx, P, ap, animPreviewLt(ap));
@@ -3518,7 +3524,7 @@ window.addEventListener('keydown', e => {
 function loop(now) {
   requestAnimationFrame(loop); // first: an error in this frame must not freeze playback
   chainKeys.clear();
-  playbackProject = S.expandMulticam(P);
+  playbackProject = S.expandMulticam(playSource());
   if (playing) {
     if (AC && AC.currentTime !== waTime) { waTime = AC.currentTime; waAt = now; }
     // The playing clip is the clock (no seeks fighting the decoder); wall time only if it stalls > 0.8 s.
@@ -3532,7 +3538,8 @@ function loop(now) {
     const cw = cutWait(t, tn);
     if (cw) { if (!clock.wait) clock.wait = now; clock.seekHold = cw === 2; } else { if (clock.wait) inv('dev_log', { msg: `cut wait ${Math.round(now - clock.wait)}ms at t=${t.toFixed(2)}` }); clock.wait = 0; }
     if (!clockHeld(now)) t = tn;
-    if (t >= total()) { t = total(); setPlaying(false); }
+    const end = playSpan().end;
+    if (t >= end) { t = end; setPlaying(false); }
     needsDraw = true;
     follow();
   }
@@ -3591,9 +3598,10 @@ function setPlaying(v, rate = 1) {
   if (rate !== playRate) waStopAll();
   playRate = rate;
   if (v) { animPreview = null; stopBinPrev(); }
-  playing = v && total() > 0;
+  const span = playSpan();
+  playing = v && span.end > span.start;
   if (playing) {
-    if (t >= total() - 0.01) seek(0);
+    if (t >= span.end - 0.01 || t < span.start) seek(span.start);
     waAt = performance.now();
     if (AC && (AC.state === 'suspended' || AC.state === 'interrupted')) AC.resume().catch(() => {});
   } else {
@@ -3685,6 +3693,7 @@ function showGroup(id) {
   if (id && !groupInfo(id)) return;
   const back = openGrp;
   openGrp = id;
+  needsDraw = true; // the preview shows only the open group's clips
   focusZone = 'tl';
   select(id ? null : back);
   renderTimeline();
@@ -5935,7 +5944,7 @@ function inBox(b, x, y) {
 }
 // Topmost thing under the pointer: texts above clips, upper tracks above lower ones.
 function hitAt(x, y) {
-  const tx = visibleTexts(P, t);
+  const tx = visibleTexts(playSource(), t);
   for (let i = tx.length - 1; i >= 0; i--) { const b = textBoxes.get(tx[i].id); if (b && inTimeline(tx[i]) && inBox(b, x, y)) return tx[i]; }
   const order = renderOrder(P, 'video');
   for (let i = order.length - 1; i >= 0; i--)
