@@ -2593,10 +2593,10 @@ function sampleScale(src, m) {
     (src.videoHeight || src.naturalHeight || src.height || m.h) / m.h];
 }
 function drawItem(ctx, it, time, ov, srcOv, flat, noFx, project = P) {
-    const pv = ov && ov.id === it.id, m = media(it, project);
+    const pv = ov && ov.id === it.id, pinned = S.validPin(it.pin), m = media(it, project);
     if (!m || m.kind === 'audio' || it.audioOnly || it.hidden) return;
     if (offline.has(it.media) && !m.adj) { if ((ov && ov.id === it.id) || active(it, time)) drawOffline(ctx, it, project); return; }
-    if (!noFx && !m.adj && (pv || active(it, time))) { // rich animation: draw the clip on its own layer, then animfx.js
+    if (!pinned && !noFx && !m.adj && (pv || active(it, time))) { // rich animation: draw the clip on its own layer, then animfx.js
       const lt = pv ? ov.lt : time - it.start, q = S.vaFx(it, lt);
       if (q && !(it.blend && it.blend !== 'normal' && !flat)) return drawFx(ctx, it, time, ov, srcOv, flat, q, lt, project);
     }
@@ -2642,17 +2642,35 @@ function drawItem(ctx, it, time, ov, srcOv, flat, noFx, project = P) {
     }
     const lt = pv ? ov.lt : tail ? it.dur : head ? 0 : time - it.start;
     if (m.fill) { m.w = project.w; m.h = project.h; }
-    const a = S.withVa(S.animAt(it, lt), lt, project.w, project.h), L = S.layout(a, m, project.w, project.h), C = S.srcCrop(it, m);
+    const a = pinned ? { ...it, x: 0, y: 0, scale: 1, rotate: 0, flipH: false, flipV: false, kf: null, _loop: null, va: null, anim: null, out: null } : S.withVa(S.animAt(it, lt), lt, project.w, project.h), L = S.layout(a, m, project.w, project.h), C = S.srcCrop(it, m);
+    const TB = TO && !S.GLT.includes(TO.id) ? TO : null;
+    const wIn = IB && S.transWindow(it.start, IB.d, time), trIn = wIn && wIn.on ? IB : null;
+    const wOut = TB && S.transWindow(end, TB.d, time), trOut = wOut && wOut.on ? TB : null;
+    const q = trIn ? wIn.q : trOut ? wOut.q : 1;
+    if (pinned) {
+      const points = it.pin.p, base = S.layout({ ...a, x: 0, y: 0, scale: 1, rotate: 0 }, m, project.w, project.h), scratch = pinScratch;
+      if (scratch.width !== project.w || scratch.height !== project.h) { scratch.width = project.w; scratch.height = project.h; }
+      const sc = scratch.getContext('2d'); sc.clearRect(0,0,scratch.width,scratch.height);
+      const [kx,ky] = sampleScale(src,m), u=C.w/base.sw, v=C.h/base.sh, bc=maskBox(base);
+      if (trIn && S.TR_DIP[trIn.id] && q < 0.5) return;
+      drawGraded(bc,it,src,(C.x+base.cx*u)*kx,(C.y+base.cy*v)*ky,base.cw*u*kx,base.ch*v*ky,0,0,base.cw,base.ch,lt,project);
+      const dip = trIn && S.TR_DIP[trIn.id] ? [trIn.id, 1-(q-0.5)*2] : trOut && S.TR_DIP[trOut.id] ? [trOut.id, Math.min(1,q*2)] : null;
+      if (dip && dip[1] > 0) { bc.fillStyle=S.TR_DIP[dip[0]]; bc.globalAlpha=dip[1]; bc.fillRect(0,0,base.cw,base.ch); bc.globalAlpha=1; }
+      if (S.hasMask(it)) { bc.globalCompositeOperation='destination-in'; bc.drawImage(maskCanvas(it.mask,Math.round(base.cw),Math.round(base.ch)),0,0); bc.globalCompositeOperation='source-over'; }
+      sc.drawImage(bc.canvas,0,0,base.cw,base.ch,0,0,project.w,project.h);
+      const dest = points.map(([x,y])=>[x*project.w,y*project.h]);
+      let transAlpha=1;
+      if (trIn?.id==='fade') transAlpha=q;
+      try { pinWarp(ctx,scratch,project.w,project.h,dest,S.fadeAlpha(it,lt)*clamp(num(it.opacity,1),0,1)*transAlpha); } catch { ctx.drawImage(scratch,0,0); }
+      if (ctx === vctx && sel === it.id && inspTab === 'tVideo' && !playing) drawPinGuide(ctx,it.pin,project);
+      return;
+    }
     const [kx, ky] = sampleScale(src, m), u = C.w / L.sw, v = C.h / L.sh;
     ctx.save();
     ctx.globalAlpha = S.fadeAlpha(it, lt) * clamp(num(a.opacity, 1), 0, 1);
     // basic transitions run centred on the cut: q = (time - (cut - d/2)) / d, same curves as before.
     // trIn = this clip coming in (first-frame hold before the cut), trOut = this clip going out
     // (real frames before the cut, held last frame after).
-    const TB = TO && !S.GLT.includes(TO.id) ? TO : null;
-    const wIn = IB && S.transWindow(it.start, IB.d, time), trIn = wIn && wIn.on ? IB : null;
-    const wOut = TB && S.transWindow(end, TB.d, time), trOut = wOut && wOut.on ? TB : null;
-    const q = trIn ? wIn.q : trOut ? wOut.q : 1;
     if (trIn && (S.TR_DIP[trIn.id] || S.TR_MOVE[trIn.id]) && q < 0.5) { ctx.restore(); return; }
     // zoom / spin / shake / glitch: [formulas, progress through this side's half]
     const mv = [trIn && S.TR_MOVE[trIn.id] && [S.TR_MOVE[trIn.id].b, (q - 0.5) * 2], trOut && S.TR_MOVE[trOut.id] && [S.TR_MOVE[trOut.id].a, Math.min(1, q * 2)]].filter(Boolean);
@@ -2702,6 +2720,31 @@ function drawItem(ctx, it, time, ov, srcOv, flat, noFx, project = P) {
     if (dip && dip[1] > 0) { ctx.globalAlpha *= dip[1]; ctx.fillStyle = S.TR_DIP[dip[0]]; ctx.fillRect(L.ox, L.oy, L.cw, L.ch); }
     if (ctx === vctx && sel === it.id && m.fill && it.fill && it.fill.type !== 'solid' && !playing) drawFillGuide(ctx, it.fill, L);
     ctx.restore();
+}
+
+const pinScratch = document.createElement('canvas'), pinOutput = document.createElement('canvas');
+pinOutput.addEventListener('webglcontextlost', e => { e.preventDefault(); pinGl=null; pinProgram=null; pinTexture=null; });
+pinOutput.addEventListener('webglcontextrestored', () => { pinGl=null; pinProgram=null; pinTexture=null; });
+function drawPinGuide(ctx,pin,project){const tr=ctx.getTransform(),k=Math.sqrt(Math.abs(tr.a*tr.d-tr.b*tr.c))||1,pts=pin.p.map(([x,y])=>{const q=tr.transformPoint(new DOMPoint(x*project.w,y*project.h));return [q.x,q.y];});ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.strokeStyle=CHROME_ACCENT;ctx.lineWidth=2/k;ctx.beginPath();pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.stroke();pts.forEach(([x,y])=>{ctx.beginPath();ctx.arc(x,y,7/k,0,Math.PI*2);ctx.fillStyle=CHROME_ACCENT;ctx.fill();ctx.lineWidth=2/k;ctx.strokeStyle='#fff';ctx.stroke();});ctx.restore();}
+let pinGl, pinProgram, pinTexture;
+function pinWarp(ctx, source, w, h, points, alpha=1) {
+  if (pinGl?.isContextLost()) { pinGl=null; pinProgram=null; pinTexture=null; }
+  if (!pinGl) {
+    pinOutput.width=w; pinOutput.height=h; pinGl=pinOutput.getContext('webgl',{alpha:true,premultipliedAlpha:true});
+    const sh=(type,src)=>{const s=pinGl.createShader(type);pinGl.shaderSource(s,src);pinGl.compileShader(s);if(!pinGl.getShaderParameter(s,pinGl.COMPILE_STATUS))throw Error(pinGl.getShaderInfoLog(s));return s;};
+    pinProgram=pinGl.createProgram(); pinGl.attachShader(pinProgram,sh(pinGl.VERTEX_SHADER,'attribute vec2 p; void main(){gl_Position=vec4(p,0.,1.);}'));
+    pinGl.attachShader(pinProgram,sh(pinGl.FRAGMENT_SHADER,'precision highp float;uniform sampler2D tex;uniform mat3 invH;uniform vec2 size;void main(){vec2 p=gl_FragCoord.xy/size; vec3 q=invH*vec3(p.x,1.-p.y,1.); vec2 uv=q.xy/q.z; if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))){gl_FragColor=vec4(0.);return;} gl_FragColor=texture2D(tex,uv);}'));
+    pinGl.linkProgram(pinProgram); if(!pinGl.getProgramParameter(pinProgram,pinGl.LINK_STATUS))throw Error(pinGl.getProgramInfoLog(pinProgram)); pinGl.useProgram(pinProgram);
+    const b=pinGl.createBuffer();pinGl.bindBuffer(pinGl.ARRAY_BUFFER,b);pinGl.bufferData(pinGl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),pinGl.STATIC_DRAW);const a=pinGl.getAttribLocation(pinProgram,'p');pinGl.enableVertexAttribArray(a);pinGl.vertexAttribPointer(a,2,pinGl.FLOAT,false,0,0);
+    pinTexture=pinGl.createTexture();pinGl.bindTexture(pinGl.TEXTURE_2D,pinTexture);pinGl.texParameteri(pinGl.TEXTURE_2D,pinGl.TEXTURE_MIN_FILTER,pinGl.LINEAR);pinGl.texParameteri(pinGl.TEXTURE_2D,pinGl.TEXTURE_MAG_FILTER,pinGl.LINEAR);pinGl.texParameteri(pinGl.TEXTURE_2D,pinGl.TEXTURE_WRAP_S,pinGl.CLAMP_TO_EDGE);pinGl.texParameteri(pinGl.TEXTURE_2D,pinGl.TEXTURE_WRAP_T,pinGl.CLAMP_TO_EDGE);
+  }
+  if(!pinGl) return; if(pinOutput.width!==w||pinOutput.height!==h){pinOutput.width=w;pinOutput.height=h;}
+  const H=S.homography(points.map(([x,y])=>[x/w,y/h])), [a,b,c,d,e,f,g,i,j]=H; // shader works in 0..1 frame coords // invert row-major 3x3
+  const A=e*j-f*i,B=c*i-b*j,C=b*f-c*e,D=f*g-d*j,E=a*j-c*g,F=c*d-a*f,G=d*i-e*g,I=b*g-a*i,J=a*e-b*d,det=a*A+b*D+c*G;
+  const inv=[A,B,C,D,E,F,G,I,J].map(v=>v/det);
+  pinGl.viewport(0,0,w,h);pinGl.clearColor(0,0,0,0);pinGl.clear(pinGl.COLOR_BUFFER_BIT);pinGl.bindTexture(pinGl.TEXTURE_2D,pinTexture);pinGl.pixelStorei(pinGl.UNPACK_FLIP_Y_WEBGL,false);pinGl.pixelStorei(pinGl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);pinGl.texImage2D(pinGl.TEXTURE_2D,0,pinGl.RGBA,pinGl.RGBA,pinGl.UNSIGNED_BYTE,source);
+  pinGl.uniformMatrix3fv(pinGl.getUniformLocation(pinProgram,'invH'),false,new Float32Array([inv[0],inv[3],inv[6],inv[1],inv[4],inv[7],inv[2],inv[5],inv[8]]));pinGl.uniform2f(pinGl.getUniformLocation(pinProgram,'size'),w,h);pinGl.drawArrays(pinGl.TRIANGLE_STRIP,0,4);
+  ctx.save();ctx.globalAlpha*=alpha;ctx.drawImage(pinOutput,0,0,w,h);ctx.restore();
 }
 
 const fxLayer = document.createElement('canvas');
@@ -5363,18 +5406,14 @@ function inspector() {
           fld.range('fill.mid', 'fillMid', 0.05, 0.95, 0.01, it, 0.5) + `<button class="wide" id="fillSwap">${icon('arrow-right-left')}${tr('fillSwap')}</button><p class="hint">${tr('fillHint')}</p>` : '')));
     }
     const ai = S.animAt(it, kfLt(it));
-    h.push(grp('scale', kfBar(it) + fld.select('fit', 'fit_', [['cover', tr('cover')], ['contain', tr('contain')]], it) +
-      fld.range('scale', 'scale', 0.1, 3, 0.01, ai, 1) +
-      `<div class="row2">${fld.number('x', 'posX', 1, ai)}${fld.number('y', 'posY', 1, ai)}</div>` +
-      fld.range('rotate', 'rotation', -180, 180, 1, ai) +
-      fld.range('opacity', 'opacity', 0, 1, 0.01, ai, 1) +
-      `<div class="inl">${fld.check('flipH', 'flipH', it)}${fld.check('flipV', 'flipV', it)}</div>`));
+    h.push(grp('scale', (it.pin?.on ? `<p class="hint">${LANG === 'ar' ? 'إعدادات الحركة والهندسة مخفية أثناء تثبيت الزوايا.' : 'Geometry and tracking controls are hidden while corner pin is on.'}</p>` : kfBar(it) + fld.select('fit', 'fit_', [['cover', tr('cover')], ['contain', tr('contain')]], it) + fld.range('scale', 'scale', 0.1, 3, 0.01, ai, 1) + `<div class="row2">${fld.number('x', 'posX', 1, ai)}${fld.number('y', 'posY', 1, ai)}</div>` + fld.range('rotate', 'rotation', -180, 180, 1, ai) + `<div class="inl">${fld.check('flipH', 'flipH', it)}${fld.check('flipV', 'flipV', it)}</div>`) + fld.range('opacity', 'opacity', 0, 1, 0.01, it.pin?.on ? it : ai, 1)));
     h.push(grp('blendSec', fld.select('blend', 'blendMode', ['normal', ...Object.keys(BLENDS)].map(x => [x, tr('bm_' + x)]), it).replace('<select ', `<select${it.clipBelow ? ' disabled' : ''} `) + `<p class="hint">${tr('blendHint')}</p>` + fld.check('clipBelow', 'clipBelow', it) + `<p class="hint">${tr('clipBelowHint')}</p>${it.clipBelow ? `<p class="hint">${LANG === 'ar' ? 'يتم تجاهل وضع الدمج عند قص الطبقة.' : 'Blend mode is ignored while this clip is clipped.'}</p>` : ''}`));
+    h.push(grp('pinSec', `<div class="inl"><label class="chk"><input id="pinOn" type="checkbox" ${it.pin?.on ? 'checked' : ''}><span>${tr('cornerPin')}</span></label></div><p class="hint">${tr('pinHint')}</p>${it.pin?.on ? `<button class="wide" id="pinReset">${tr('pinReset')}</button>` : ''}`));
     h.push(grp('fxSec', fld.select('fx.id', 'effect', [['', tr('fx_none')], ...S.FX.map(x => [x, tr('fx_' + x)])], it) +
       (S.fxOf(it) ? fld.range('fx.a', 'fxAmt', 0, 1, 0.01, it, 0.5) : '')));
     if (stabMedia(it)) h.push(stabInspector(it));
     if (upscaleMedia(it)) h.push(depthInspector(it, media(it)), upscaleInspector(it, media(it)));
-    if (it.track !== 'v1') h.push(trkBtns(it));
+    if (it.track !== 'v1' && !it.pin?.on) h.push(trkBtns(it));
     if (!FM) h.push(`<div id="cropGrp">${grp('cropSec', `<div class="row2">${fld.range('crop.l', 'cropL', 0, 0.45, 0.01, it)}${fld.range('crop.r', 'cropR', 0, 0.45, 0.01, it)}</div>` +
       `<div class="row2">${fld.range('crop.t', 'cropT', 0, 0.45, 0.01, it)}${fld.range('crop.b', 'cropB', 0, 0.45, 0.01, it)}</div>`)}</div>`);
     const K = it.chroma || {};
@@ -5469,6 +5508,13 @@ function inspector() {
     }
   }
   body.innerHTML = h.join('');
+  const pinOn = $('#pinOn'); if (pinOn) pinOn.onchange = () => {
+    snapshot();
+    if (pinOn.checked) { const m=media(it), a={...it,x:0,y:0,scale:1,rotate:0,flipH:false,flipV:false,kf:null,_loop:null,va:null,anim:null,out:null}, L=S.layout(a,m,P.w,P.h); it.pin={on:true,p:[[L.ox,L.oy],[L.ox+L.cw,L.oy],[L.ox+L.cw,L.oy+L.ch],[L.ox,L.oy+L.ch]].map(([x,y])=>[x/P.w,y/P.h])}; }
+    else delete it.pin;
+    dirty=true; refresh();
+  };
+  const pinReset=$('#pinReset'); if(pinReset) pinReset.onclick=()=>{snapshot(); const m=media(it),a={...it,x:0,y:0,scale:1,rotate:0,flipH:false,flipV:false,kf:null,_loop:null,va:null,anim:null,out:null},L=S.layout(a,m,P.w,P.h);it.pin.p=[[L.ox,L.oy],[L.ox+L.cw,L.oy],[L.ox+L.cw,L.oy+L.ch],[L.ox,L.oy+L.ch]].map(([x,y])=>[x/P.w,y/P.h]);dirty=true;needsDraw=true;};
   body.querySelectorAll('input[type=range]').forEach(paintRange);
   paintIcons(body);
   $$('#inspBody [data-tpl]').forEach(b => {
@@ -6088,7 +6134,7 @@ function placeSelBox() {
   const bs = playing || msel.size < 2 ? [] : [...msel].map(shown).filter(Boolean);
   while (mselBoxes.length < bs.length) mselBoxes.push($('#stage').appendChild(Object.assign(document.createElement('div'), { className: 'mselbox' })));
   mselBoxes.forEach((d, i) => { d.hidden = i >= bs.length; if (!d.hidden) Object.assign(d.style, at(bs[i])); });
-  const it = sel && item(sel), b = it && !objectEdit(it) && !playing && msel.size < 2 && active(it, t) && !(media(it) && media(it).kind === 'audio') && boxOf(it);
+  const it = sel && item(sel), b = it && !it.pin?.on && !objectEdit(it) && !playing && msel.size < 2 && active(it, t) && !(media(it) && media(it).kind === 'audio') && boxOf(it);
   selBox.hidden = !b;
   if (!b) return;
   Object.assign(selBox.style, at(b));
@@ -6239,6 +6285,16 @@ view.addEventListener('pointerdown', e => {
   };
   window.addEventListener('pointerup', finish);
   window.addEventListener('pointercancel', finish);
+}, true);
+view.addEventListener('pointerdown', e => {
+  const it=sel&&item(sel); if(!it?.pin?.on||playing||inspTab!=='tVideo') return;
+  const r=view.getBoundingClientRect(), sx=r.width/P.w, sy=r.height/P.h, p=it.pin.p, pts=p.map(([x,y])=>[r.left+x*P.w*sx,r.top+y*P.h*sy]);
+  const n=pts.findIndex(([x,y])=>Math.hypot(e.clientX-x,e.clientY-y)<13); if(n<0)return;
+  e.preventDefault();e.stopPropagation();let moved=false;const start=[e.clientX,e.clientY], original=JSON.stringify(p), undoLen=undoStack.length, redoBefore=[...redoStack];
+  const mv=ev=>{if(!moved&&Math.hypot(ev.clientX-start[0],ev.clientY-start[1])<3)return;let x=(ev.clientX-r.left)/(r.width),y=(ev.clientY-r.top)/(r.height);if(!ev.shiftKey){const snap=(v,axis)=>{const size=axis==='x'?P.w*sx:P.h*sy, ss=[0,.5,1].map(q=>[q,Math.abs(v-q)*size]);const z=ss.find(q=>q[1]<6);return z?z[0]:v;};x=snap(x,'x');y=snap(y,'y');}
+    if(!moved){snapshot();moved=true;}p[n]=[x,y];dirty=true;needsDraw=true;};
+  const end=ev=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',cancel);if(ev.type==='pointercancel'&&moved){it.pin.p=JSON.parse(original);undoStack.length=undoLen;redoStack.splice(0,redoStack.length,...redoBefore);dirty=true;needsDraw=true;}};const up=ev=>end(ev),cancel=ev=>end(ev);
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',cancel);
 }, true);
 view.addEventListener('pointerdown', objectPointer, true);
 view.addEventListener('pointerdown', e => {
@@ -8534,7 +8590,7 @@ async function renderRich(project, work, fps, fills, visuals) {
   const out = [], c = document.createElement('canvas');
   c.width = project.w; c.height = project.h;
   const ctx = c.getContext('2d');
-  const list = project.items.filter(b => !b.audioOnly && !isText(b) && media(b, project) && media(b, project).kind !== 'audio' && !media(b, project).adj && S.richSegs(b).length);
+  const list = project.items.filter(b => !b.audioOnly && !isText(b) && media(b, project) && media(b, project).kind !== 'audio' && !media(b, project).adj && !S.validPin(b.pin) && S.richSegs(b).length);
   const png = async name => { const blob = await new Promise(r => c.toBlob(r, 'image/png')); await inv('write_frame', new Uint8Array(await blob.arrayBuffer()), { headers: { 'x-id': String(work.id), 'x-name': name } }); };
   for (const [gi, b] of list.entries()) {
     const m = media(b, project), visual = visuals[b.id] || m, isV = visual.kind === 'video' && !m.fill;

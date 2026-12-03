@@ -15,6 +15,45 @@ const vm = require('node:vm');
 const { buildArgs, concatText, chapterMetadata, atempo, loudnormFilter, LOUDNESS_TARGETS, ENCODERS } = require('../src/graph');
 const writeConcat = (d, list, fps) => { const f = path.join(d, 'text.ffconcat'); fs.writeFileSync(f, concatText(list, fps)); return f; };
 
+// Corner pin homography hits each destination corner, and export uses FFmpeg's TL,TR,BL,BR parameter order.
+{
+  const points=[[.1,.2],[.8,.1],[.9,.9],[.2,.8]], H=S.homography(points);
+  for(let n=0;n<4;n++){const [u,v]=[[0,0],[1,0],[1,1],[0,1]][n],z=H[6]*u+H[7]*v+H[8];assert(Math.abs((H[0]*u+H[1]*v+H[2])/z-points[n][0])<1e-8);assert(Math.abs((H[3]*u+H[4]*v+H[5])/z-points[n][1])<1e-8);}
+  const p={w:100,h:80,fps:24,tracks:[{id:'v1',kind:'video'}],media:{m:{kind:'video',path:'pin.mp4',w:100,h:80}},items:[{id:'i',track:'v1',media:'m',start:0,dur:1,in:0,pin:{on:true,p:points},scale:2,rotate:30,x:7,y:8}]};
+  const graph=buildArgs(p,{out:'o.mp4'}).args[buildArgs(p,{out:'o.mp4'}).args.indexOf('-filter_complex')+1];
+  assert(graph.includes('perspective=x0=10:y0=16:x1=80:y1=8:x2=20:y2=64:x3=90:y3=72'));
+  assert.strictEqual(S.validPin(p.items[0].pin),true);
+  assert.strictEqual(S.validPin({on:true,p:[[0,0],[1,0],[1,0],[0,1]]}),false);
+  const fractional={...p,items:[{...p.items[0],pin:{on:true,p:[[.105,.2],[.8,.1],[.9,.9],[.2,.8]]}}]};
+  const fractionalGraph=buildArgs(fractional,{out:'o.mp4'}).args[buildArgs(fractional,{out:'o.mp4'}).args.indexOf('-filter_complex')+1];
+  assert(fractionalGraph.includes('perspective=x0=10.5'));
+  const blended={...p,items:[{...p.items[0],blend:'multiply'}]}, clipped={...p,tracks:[{id:'v2',kind:'video'},{id:'v1',kind:'video'}],items:[{...p.items[0],id:'base',track:'v1',pin:undefined},{...p.items[0],id:'clip',track:'v2',clipBelow:true}]};
+  const bg=buildArgs(blended,{out:'o.mp4'}).args, cg=buildArgs(clipped,{out:'o.mp4'}).args;
+  assert(bg[bg.indexOf('-filter_complex')+1].includes('alphaextract[la0]'));
+  assert(cg[cg.indexOf('-filter_complex')+1].includes('alphaextract[ca1]'));
+  assert(cg[cg.indexOf('-filter_complex')+1].includes('[cy1][cm1]alphamerge[cv1]'));
+  assert(!graph.includes("W/2+(7)")&&!graph.includes('rotate=a=0.523599'));
+  const plain={...p,items:[{...p.items[0],pin:undefined}]}; assert.deepStrictEqual(buildArgs(plain,{out:'o.mp4'}),buildArgs({...plain,items:[{...plain.items[0]}]},{out:'o.mp4'}));
+}
+
+// Pin destination alpha and orientation: use the same polygon alpha expression as export.
+{
+  const points=[[.25,.25],[.75,.25],[.75,.75],[.25,.75]], cv=points.map(([x,y])=>[x*64,y*64]), [tl,tr,br,bl]=cv;
+  const alpha=S.pinAlphaExpr(points,64,64), vf=`drawbox=x=0:y=0:w=64:h=16:color=red:t=fill,format=rgba,perspective=x0=${tl[0]}:y0=${tl[1]}:x1=${tr[0]}:y1=${tr[1]}:x2=${bl[0]}:y2=${bl[1]}:x3=${br[0]}:y3=${br[1]}:sense=destination:interpolation=linear,format=yuva444p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='${alpha}'`;
+  const pixels=execFileSync(ffmpeg,['-v','error','-f','lavfi','-i','testsrc2=s=64x64:r=1:d=1','-vf',vf,'-frames:v','1','-f','rawvideo','-pix_fmt','rgba','pipe:1']);
+  const px=(x,y)=>[...pixels.subarray((y*64+x)*4,(y*64+x)*4+4)];
+  assert.strictEqual(px(2,2)[3],0,'outside pin quad is transparent');
+  assert(px(32,32)[3]>240,'inside pin quad has content');
+  assert(px(32,18)[0]>220&&px(32,18)[1]<30,'top marker stays at the top after pin');
+  assert(px(32,46)[2]>200,'bottom source remains below the top marker');
+}
+// Non-pin graph golden captured from git HEAD before this pin fix.
+{
+  const project={w:64,h:64,fps:24,tracks:[{id:'v1',kind:'video'}],media:{m:{kind:'video',path:'pin.mp4',w:64,h:64}},items:[{id:'i',track:'v1',media:'m',start:0,dur:1,in:0,opacity:.8,fadeIn:.2}]};
+  const args=buildArgs(project,{out:'gold.mp4'}).args;
+  assert.strictEqual(args[args.indexOf('-filter_complex')+1],"color=c=black:s=64x64:r=24:d=1.000,format=yuv420p[b0];[0:v]setpts=(PTS-STARTPTS)/1,fps=24,scale=64:64:flags=bicubic,crop=64:64:0:0,setsar=1,format=yuva420p,colorchannelmixer=aa=0.800,fade=t=in:st=0:d=0.200:alpha=1,setpts=PTS+0.000/TB[v0];[b0][v0]overlay=x=0:y=0:eof_action=pass[b1];[b1]format=yuv420p[vout];anullsrc=r=48000:cl=stereo,atrim=duration=1.000[aout]");
+}
+
 // clipBelow graph labels must be connected; only mapped outputs and source pads are terminal.
 {
   const checkClipLabels = graph => {

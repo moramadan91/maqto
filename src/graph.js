@@ -193,7 +193,7 @@
           base = `b${j + 1}`;
           return;
         }
-        const k = input(it0), m = p.media[it0.media], it = S.bakeVa(it0, W, H), g = S.grade(it), C = S.srcCrop(it, m);
+        const k = input(it0), m = p.media[it0.media], pinned = S.validPin(it0.pin), baked = S.bakeVa(it0, W, H), it = pinned ? { ...it0, x: 0, y: 0, scale: 1, rotate: 0, flipH: false, flipV: false, trk: null, kf: null, _loop: null, va: null, anim: null, out: null, logo: null } : baked, g = S.grade(it), C = S.srcCrop(it, m);
         const baseTrack = clipBase(it0);
         const kf = S.hasKf(it, S.VIS_KF) ? it.kf : null, LP = it._loop ? S.VA_LOOP[it._loop] : null, sm = !it._lin;
         const LK = { scale: 's', rotate: 'r', x: 'dx', y: 'dy' };
@@ -311,7 +311,7 @@
         }
         { // zoom / spin / colour split on either half of a centred transition (t = 0 is the window start)
           const MA = TOB && S.TR_MOVE[TOB.id] && S.TR_MOVE[TOB.id].a, MB = TIB && S.TR_MOVE[TIB.id] && S.TR_MOVE[TIB.id].b;
-          const sides = [MB && [MB, `clip((t-${d3(TIB.d / 2)})/${d3(TIB.d / 2)},0,1)`, `lt(t,${d3(TIB.d)})`], MA && [MA, `clip((t-${d3(it.dur + hp - TOB.d / 2)})/${d3(TOB.d / 2)},0,1)`, `gte(t,${d3(it.dur + hp - TOB.d / 2)})`]].filter(Boolean);
+          const sides = pinned ? [] : [MB && [MB, `clip((t-${d3(TIB.d / 2)})/${d3(TIB.d / 2)},0,1)`, `lt(t,${d3(TIB.d)})`], MA && [MA, `clip((t-${d3(it.dur + hp - TOB.d / 2)})/${d3(TOB.d / 2)},0,1)`, `gte(t,${d3(it.dur + hp - TOB.d / 2)})`]].filter(Boolean);
           const part = (k, def, op) => sides.filter(([M]) => M[k] != null).map(([M, u, on]) => `if(${on},${S.trSub(M[k], u)},${def})`).join(op);
           const Z = part('z', 1, '*'), R = part('r', 0, '+');
           if (Z) ch.push(`scale=w='max(2,trunc(iw*(${Z})/2)*2)':h='max(2,trunc(ih*(${Z})/2)*2)':eval=frame`); // rotate (below) or crop brings it back to the box
@@ -346,11 +346,16 @@
         const fi = num(it.fadeIn, 0), fo = num(it.fadeOut, 0);
         if (fi > 0) ch.push(`fade=t=in:st=0:d=${f3(fi)}:alpha=1`);
         if (fo > 0) ch.push(`fade=t=out:st=${f3(it.dur + hp - fo)}:d=${f3(fo)}:alpha=1`);
-        const rs = S.richSegs(it0); // rich animation stretches come as rendered frames: hide the clip under them
+        const rs = pinned ? [] : S.richSegs(it0); // rich animation stretches come as rendered frames: hide the clip under them
         if (rs.length) ch.push(`colorchannelmixer=aa=0:enable='${rs.map(sg => `between(t,${f3(sg[0] + hp)},${f3(sg[0] + hp + S.segFrames(sg, fps) / fps - 0.001)})`).join('+')}'`);
+        if (pinned) {
+          const q = it0.pin.p, cv = ([x,y]) => [num(x,0)*W, num(y,0)*H];
+          const [tl,tr,br,bl] = q.map(cv);
+          ch.push(`scale=${W}:${H}:flags=bicubic`, `format=rgba`, `perspective=x0=${tl[0]}:y0=${tl[1]}:x1=${tr[0]}:y1=${tr[1]}:x2=${bl[0]}:y2=${bl[1]}:x3=${br[0]}:y3=${br[1]}:sense=destination:interpolation=linear`, 'format=yuva444p', `geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='${S.pinAlphaExpr(q,W,H)}'`);
+        }
         ch.push(`setpts=PTS+${f3(it.start - hp)}/TB`);
         fc.push(`[${mk ? `ma${j}` : vin}]${ch.join(',')}[v${j}]`);
-        let tx = it.trk ? `'${ox}+${S.trkExpr(it, W, 0)}'` : ox, ty = it.trk ? `'${oy}+${S.trkExpr(it, H, 1)}'` : oy;
+        let tx = pinned ? 0 : it.trk ? `'${ox}+${S.trkExpr(it, W, 0)}'` : ox, ty = pinned ? 0 : it.trk ? `'${oy}+${S.trkExpr(it, H, 1)}'` : oy;
         if (dyn) { // centre-based so size changes (scale/rotate canvas) stay anchored
           const px = ex('x', it.start, 't', 0), py = ex('y', it.start, 't', 0);
           tx = `'W/2+(${px})-w/2${it.trk ? '+' + S.trkExpr(it, W, 0) : ''}'`; ty = `'H/2+(${py})-h/2${it.trk ? '+' + S.trkExpr(it, H, 1) : ''}'`;
@@ -360,11 +365,12 @@
         const slide = (s0, d, sign, of) => { const [dx, dy] = S.TR_SLIDE[of], e = S.easeExpr(`clip((t-${d3(s0)})/${d3(d)},0,1)`), f = sign > 0 ? `(1-${e})` : e;
           if (dx) tx = term(tx, `${dx * sign > 0 ? '+' : '-'}W*${f}`);
           if (dy) ty = term(ty, `${dy * sign > 0 ? '+' : '-'}H*${f}`); };
-        if (TIB && S.TR_SLIDE[TIB.id]) slide(it.start - TIB.d / 2, TIB.d, 1, TIB.id);
-        if (TOB && S.TR_SLIDE[TOB.id]) slide(it.start + it.dur - TOB.d / 2, TOB.d, -1, TOB.id);
+        // shortcut: pinned clips skip slide/zoom/spin geometry transitions; upgrade when transitions can warp the destination quad.
+        if (!pinned && TIB && S.TR_SLIDE[TIB.id]) slide(it.start - TIB.d / 2, TIB.d, 1, TIB.id);
+        if (!pinned && TOB && S.TR_SLIDE[TOB.id]) slide(it.start + it.dur - TOB.d / 2, TOB.d, -1, TOB.id);
         const shift = (M, s0, h) => { if (M && M.x != null) tx = term(tx, `+W*if(between(t,${d3(s0)},${d3(s0 + h)}),${S.trSub(M.x, `clip((t-${d3(s0)})/${d3(h)},0,1)`)},0)`); };
-        if (TIB && S.TR_MOVE[TIB.id]) shift(S.TR_MOVE[TIB.id].b, it.start, TIB.d / 2);
-        if (TOB && S.TR_MOVE[TOB.id]) shift(S.TR_MOVE[TOB.id].a, it.start + it.dur - TOB.d / 2, TOB.d / 2);
+        if (!pinned && TIB && S.TR_MOVE[TIB.id]) shift(S.TR_MOVE[TIB.id].b, it.start, TIB.d / 2);
+        if (!pinned && TOB && S.TR_MOVE[TOB.id]) shift(S.TR_MOVE[TOB.id].a, it.start + it.dur - TOB.d / 2, TOB.d / 2);
         const BM = it.blend && S.BLEND_FF[it.blend];
         let layerLabel = `v${j}`;
         if (visualClear.has(it0.track)) {

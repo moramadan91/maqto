@@ -2,6 +2,29 @@
 (function (root) {
   const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  // Unit-square -> destination homography, row-major 3x3. Used by preview shaders and tests.
+  function homography(points) {
+    if (!Array.isArray(points) || points.length !== 4 || points.some(p => !Array.isArray(p) || p.length !== 2 || p.some(v => !Number.isFinite(v)))) return null;
+    const a = [], b = [];
+    for (let i = 0; i < 4; i++) {
+      const [u, v] = [[0,0],[1,0],[1,1],[0,1]][i], [x, y] = points[i];
+      a.push([u,v,1,0,0,0,-u*x,-v*x], [0,0,0,u,v,1,-u*y,-v*y]); b.push(x,y);
+    }
+    for (let i=0;i<8;i++) { let k=i; for(let j=i+1;j<8;j++) if(Math.abs(a[j][i])>Math.abs(a[k][i])) k=j; [a[i],a[k]]=[a[k],a[i]]; [b[i],b[k]]=[b[k],b[i]]; const d=a[i][i]; if(Math.abs(d)<1e-12) return null; for(let c=i;c<8;c++) a[i][c]/=d; b[i]/=d; for(let j=0;j<8;j++) if(j!==i){const q=a[j][i];for(let c=i;c<8;c++)a[j][c]-=q*a[i][c];b[j]-=q*b[i];} }
+    return [...b, 1];
+  }
+  function pinAlphaExpr(pin, w, h) {
+    const p = pin.map(([x,y]) => [x*w,y*h]);
+    const edges = p.map((a,i) => { const b=p[(i+1)%4], dx=b[0]-a[0], dy=b[1]-a[1]; return `((${dx})*(Y-${a[1]})-(${dy})*(X-${a[0]}))`; });
+    return edges.reduceRight((value, e) => `if(gte(${e},0),${value},0)`, 'alpha(X,Y)');
+  }
+  function validPin(pin) {
+    if (!pin?.on) return false;
+    const p = pin.p;
+    if (!Array.isArray(p) || p.length !== 4 || p.some(q => !Array.isArray(q) || q.length !== 2 || q.some(v => !Number.isFinite(v)))) return false;
+    const area = p.reduce((s, q, i) => s + q[0] * p[(i + 1) % 4][1] - q[1] * p[(i + 1) % 4][0], 0) / 2;
+    return area > 1e-8 && !!homography(p);
+  }
   // Resize one edge in the item's rotated local axes; the opposite edge stays fixed.
   const textEdgeDrag = (edge, dx, dy, rot, w, h, min = 1) => {
     const a = rot * Math.PI / 180, u = dx * Math.cos(a) + dy * Math.sin(a), v = -dx * Math.sin(a) + dy * Math.cos(a);
@@ -2384,7 +2407,7 @@
       meta.bitrate > 50_000_000);
   }
 
-  const api = { rgb2hsl, curveLut, curvesFilter, qualWeight, rgb2lab, lab2rgb, labStats, reinhardGainOffset, multicamTime, cutIndex, recordCut, switchSegment, cutsToSegments, multicamAngle, multicamClips, expandMulticam, needsProxy, FX, FX_CAT, FXG, FXG0, fxgGLSL, fxOf, fxVals, fxChain, TR_MOVE, trSub, trVal, BLEND_FF, TRANS, GLT, TR_SLIDE, TR_DIP, TR_GEQ, ease3, easeExpr, transClip, transIn, transOut, transWindow, hasKey, keyUV, MASKS, MASK_DEF, hasMask, drawMask, num, clamp, CURVES, curveSpeed, curveDur, uAtF, fAtU, hasCurve, srcLen, srcAt, filmstripTiles, filmstripSourceTime, filmstripFrameIndex, filmstripSampleStep, ltAt, rateAt, subCurve, EASE, VA_IN, VA_OUT, VA_LOOP, RICH, vaFx, richSegs, segFrames, hasVa, vaDelta, withVa, bakeVa, PRESETS, grade, HSL_BANDS, LOOKS, LUT_N, hasColor, colorFn, curveFn, parseCube, sampleLut, bakeLut, cubeText, colorKey, srcCrop, logoBox, layout, fadeAlpha, audioFade, voiceSettings, fxKey, projectDur, markerTitle, normalizeMarkers, youtubeChapters, groupSpan, SOCIAL_EXPORT_PRESETS, exportPresetSettings, upscaleEstimate, upscale4k, snapshotExport, scaleProject, parseWhisper, groupWords, trkAt, trkExpr, pwExpr, VIS_KF, KF, kfVal, volumeAt, DUCK_DEFAULTS, duckGainKeys, writeDuckKeys, speechTimelineRegions, hasKf, animAt, shiftTimes };
+  const api = { pinAlphaExpr, validPin, rgb2hsl, curveLut, curvesFilter, qualWeight, rgb2lab, lab2rgb, labStats, reinhardGainOffset, multicamTime, cutIndex, recordCut, switchSegment, cutsToSegments, multicamAngle, multicamClips, expandMulticam, needsProxy, FX, FX_CAT, FXG, FXG0, fxgGLSL, fxOf, fxVals, fxChain, TR_MOVE, trSub, trVal, BLEND_FF, TRANS, GLT, TR_SLIDE, TR_DIP, TR_GEQ, ease3, easeExpr, transClip, transIn, transOut, transWindow, hasKey, keyUV, MASKS, MASK_DEF, hasMask, drawMask, num, clamp, CURVES, curveSpeed, curveDur, uAtF, fAtU, hasCurve, srcLen, srcAt, filmstripTiles, filmstripSourceTime, filmstripFrameIndex, filmstripSampleStep, ltAt, rateAt, subCurve, EASE, VA_IN, VA_OUT, VA_LOOP, RICH, vaFx, richSegs, segFrames, hasVa, vaDelta, withVa, bakeVa, PRESETS, grade, HSL_BANDS, LOOKS, LUT_N, hasColor, colorFn, curveFn, parseCube, sampleLut, bakeLut, cubeText, colorKey, srcCrop, logoBox, layout, fadeAlpha, audioFade, voiceSettings, fxKey, projectDur, markerTitle, normalizeMarkers, youtubeChapters, groupSpan, SOCIAL_EXPORT_PRESETS, exportPresetSettings, upscaleEstimate, upscale4k, snapshotExport, scaleProject, parseWhisper, groupWords, trkAt, trkExpr, pwExpr, VIS_KF, KF, kfVal, volumeAt, DUCK_DEFAULTS, duckGainKeys, writeDuckKeys, speechTimelineRegions, hasKf, animAt, shiftTimes };
   const KEY_CODES = {
     Space: 'Space', Backspace: 'Delete', Delete: 'Delete', Escape: 'Escape', Home: 'Home', End: 'End',
     ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown',
@@ -2717,7 +2740,7 @@
         extra: { scale, x: Math.round((pw - f.w * k) / 2 - m), y: Math.round((ph - f.h * k) / 2 - m) } };
     });
   }
-  Object.assign(api, { clipSourceTime, clipTimelineTime, scrubGrain, textEdgeDrag, AUDIO_FX_RANGES, audioFxSettings, audioFxParams, audioFxFilter,
+  Object.assign(api, { clipSourceTime, clipTimelineTime, scrubGrain, textEdgeDrag, homography, AUDIO_FX_RANGES, audioFxSettings, audioFxParams, audioFxFilter,
     stabSettings, stabKey, recordPlacement, baseName, collectPlan, collectRewrite, resolveRelative, relinkMatches });
   Object.assign(api, { buildShortProject, transcriptSentences, highlightCandidates, heuristicScore, pickHighlights, extractJson, parseHighlightRatings, highlightPrompt, transcriptWords, captionCues });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
