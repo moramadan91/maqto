@@ -1,7 +1,8 @@
 // UI strings. Add a key to both languages.
 window.MaqtoI18n = {
   ar: {
-    textFamilyLabel: 'فئات الستايلات', textFamily_all: 'الكل', textFamily_clean: 'بسيط', textFamily_outline: 'حدود', textFamily_shadow: 'ظلال', textFamily_glow: 'توهّج',
+    textFamilyLabel: 'فئات الستايلات', textFamily_mine: 'ستايلاتي', textFamily_all: 'الكل', textFamily_clean: 'بسيط', textFamily_outline: 'حدود', textFamily_shadow: 'ظلال', textFamily_glow: 'توهّج',
+    saveAsStyle: 'احفظ كستايل', styleName: 'اسم الستايل', styleDefaultName: 'ستايل {n}', styleRename: 'إعادة تسمية', styleUpdate: 'تحديث من العنصر الحالي', styleDelete: 'حذف الستايل', styleDeleted: 'تم حذف الستايل',
     textFamily_color: 'ألوان', textFamily_gradient: 'تدرّجات', textFamily_box: 'خلفيات', textFamily_social: 'سوشيال وكابشن', textFamily_arabic: 'عربي',
     depthTitle: 'تأثيرات العمق (ذكاء اصطناعي)', depthDesc: 'اعزل الخلفية بالتمويه، أضف ضبابًا، أو حرّك الكاميرا باستخدام خريطة العمق.',
     depthBokeh: 'تمويه البورتريه (بوكيه)', depthBlur: 'قوة التمويه', depthRange: 'نطاق التركيز', depthProgressive: 'يزيد التمويه مع البعد عن التركيز',
@@ -270,7 +271,8 @@ window.MaqtoI18n = {
     image: 'صورة',
   },
   en: {
-    textFamilyLabel: 'Preset families', textFamily_all: 'All', textFamily_clean: 'Clean', textFamily_outline: 'Outlines', textFamily_shadow: 'Shadows', textFamily_glow: 'Glow',
+    textFamilyLabel: 'Preset families', textFamily_mine: 'My styles', textFamily_all: 'All', textFamily_clean: 'Clean', textFamily_outline: 'Outlines', textFamily_shadow: 'Shadows', textFamily_glow: 'Glow',
+    saveAsStyle: 'Save as style', styleName: 'Style name', styleDefaultName: 'Style {n}', styleRename: 'Rename', styleUpdate: 'Update from current item', styleDelete: 'Delete style', styleDeleted: 'Style deleted',
     textFamily_color: 'Colors', textFamily_gradient: 'Gradients', textFamily_box: 'Backgrounds', textFamily_social: 'Social & captions', textFamily_arabic: 'Arabic',
     depthTitle: 'Depth effects (AI)', depthDesc: 'Use a depth map to blur backgrounds, add fog, or move the camera.',
     depthBokeh: 'Portrait blur (bokeh)', depthBlur: 'Blur amount', depthRange: 'Focus range', depthProgressive: 'Increase blur with distance from focus',

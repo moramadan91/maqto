@@ -9,7 +9,7 @@ const ffprobe = require('@ffprobe-installer/ffprobe').path;
 const S = require('../src/shared');
 const interchange = require('../src/interchange');
 const WN = require('../src/whatsnew');
-const { TEXT_STYLES, TEXT_STYLE_FAMILIES, textDefaults } = require('../src/textstyles');
+const { TEXT_STYLES, TEXT_STYLE_FAMILIES, textDefaults, makeSavedStyle, applySavedStyle } = require('../src/textstyles');
 const MaqtoTextAnims = require('../src/textanims');
 const vm = require('node:vm');
 const { buildArgs, concatText, chapterMetadata, atempo, loudnormFilter, LOUDNESS_TARGETS, ENCODERS } = require('../src/graph');
@@ -105,6 +105,18 @@ const writeConcat = (d, list, fps) => { const f = path.join(d, 'text.ffconcat');
   const start = source.indexOf('function textGroups(Q) {'), end = source.indexOf('\n}', start) + 2;
   const textGroups = vm.runInNewContext(`(${source.slice(start, end)})`);
   assert.deepStrictEqual(Array.from(textGroups({ tracks: [{ id: 't1', kind: 'text' }, { id: 't2', kind: 'text' }], items: [{ track: 'missing', clipBelow: true }] }), x => Array.from(x)), [['t2', 't1']]);
+}
+
+// Saved style validation drops corrupt storage and normalizes layer arrays.
+{
+  const source = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const start = source.indexOf('function validateUserTextStyles('), end = source.indexOf('\nfunction syncUserTextStyles', start);
+  const validate = vm.runInNewContext(`value => (${source.slice(start, end)})(JSON.parse(JSON.stringify(value)))`, { TEXT_STYLES });
+  for (const value of ['x', {}, null, [{ id: 'plain' }]]) assert.deepStrictEqual(Array.from(validate(value)), []);
+  const normalized = validate([{ id: 'u_1', s: { strokes: 5 } }]);
+  assert.strictEqual(normalized.length, 1);
+  assert.deepStrictEqual(Array.from(normalized[0].s.strokes), []);
+  assert.deepStrictEqual(Array.from(normalized[0].s.shadows), []);
 }
 
 // Exercise the editor's actual pure textState implementation without starting its DOM UI.
@@ -274,6 +286,19 @@ console.log('Source frame mapping and audio scrub grain timing passed');
 
 // Text style presets: the original catalog order is stable, and styles use the renderer's schema.
 {
+  const source = { size: 42, dir: 'rtl', color: '#123456', strokes: [{ w: 3 }], shadows: [{ blur: 5 }] };
+  const saved = makeSavedStyle(source);
+  assert.deepStrictEqual(saved, { color: '#123456', strokes: [{ w: 3 }], shadows: [{ blur: 5 }] });
+  assert.notStrictEqual(saved.strokes, source.strokes);
+  saved.strokes[0].w = 9;
+  assert.strictEqual(source.strokes[0].w, 3);
+  const applied = applySavedStyle({ text: 'Keep me', style: { size: 88, dir: 'rtl', color: '#fff' } }, saved);
+  assert.strictEqual(applied.text, 'Keep me');
+  assert.strictEqual(applied.style.size, 88);
+  assert.strictEqual(applied.style.dir, 'rtl');
+  assert.strictEqual(applied.style.color, '#123456');
+  assert.strictEqual(applied.style.strokes[0].w, 9);
+
   const originalIds = ['plain', 'outline', 'outlineW', 'shadow', 'softGlow', 'yellowOut', 'redOut', 'orange', 'blue', 'green',
     'greyBox', 'whiteGreyBox', 'yellowBox', 'purpleBox', 'purpleOnWhite', 'box', 'blackBox', 'greenBlack', 'accent',
     'glitchGreen', 'retro', 'neonPink', 'neonYellow', 'neonGreen', 'gradient', 'yellowHl', 'serif', 'impact'];

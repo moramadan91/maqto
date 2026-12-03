@@ -185,7 +185,15 @@
     };
   }
 
-  const api = { ACCENT, TEXT_STYLES, TEXT_STYLE_FAMILIES, textDefaults };
+  function makeSavedStyle(style) {
+    const s = JSON.parse(JSON.stringify(style || {}));
+    delete s.size; delete s.dir;
+    return s;
+  }
+  function applySavedStyle(item, style) {
+    return { ...item, style: { ...JSON.parse(JSON.stringify(style || {})), size: item.style?.size, ...(item.style?.dir ? { dir: item.style.dir } : {}) } };
+  }
+  const api = { ACCENT, TEXT_STYLES, TEXT_STYLE_FAMILIES, textDefaults, makeSavedStyle, applySavedStyle };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MaqtoTextStyles = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

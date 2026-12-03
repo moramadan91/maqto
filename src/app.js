@@ -356,7 +356,7 @@ function fontPicker(it) {
   input.focus({ preventScroll: true });
 }
 function closeFontPop() { const p = $('#fpop'); if (p) { p._off(); p.remove(); } }
-const { ACCENT, TEXT_STYLES, TEXT_STYLE_FAMILIES, textDefaults } = window.MaqtoTextStyles;
+const { ACCENT, TEXT_STYLES, TEXT_STYLE_FAMILIES, textDefaults, makeSavedStyle, applySavedStyle } = window.MaqtoTextStyles;
 let CHROME_ACCENT = ACCENT;
 const PANEL_GAP = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--gap'));
 const IN_T = 0.35, OUT_T = 0.25;
@@ -2894,7 +2894,21 @@ function applyTpl(it, id) {
   }
   refresh();
 }
-const textStyleById = new Map(TEXT_STYLES.map(preset => [preset.id, preset]));
+let userTextStyles = lsGet('kadr.myStyles', []);
+let textStylePresets = TEXT_STYLES;
+const textStyleById = new Map();
+function validateUserTextStyles(styles) {
+  if (!Array.isArray(styles)) return [];
+  const builtInIds = new Set(TEXT_STYLES.map(x => x.id));
+  return styles.filter(x => x && typeof x.id === 'string' && x.id.startsWith('u_') && !builtInIds.has(x.id) && x.s && Object.getPrototypeOf(x.s) === Object.prototype)
+    .map(x => ({ ...x, s: { ...x.s, strokes: Array.isArray(x.s.strokes) ? x.s.strokes : [], shadows: Array.isArray(x.s.shadows) ? x.s.shadows : [] } }));
+}
+function syncUserTextStyles() {
+  userTextStyles = validateUserTextStyles(lsGet('kadr.myStyles', []));
+  textStylePresets = [...TEXT_STYLES, ...userTextStyles.map(x => ({ id: x.id, family: 'mine', s: x.s, name: x.name }))];
+  textStyleById.clear(); textStylePresets.forEach(p => textStyleById.set(p.id, p));
+}
+syncUserTextStyles();
 function presetStyle(id, caption) {
   const style = { ...textDefaults(caption), ...(caption ? { strokeW: 0, hl: '#ffffff', hlBg: null } : {}), ...textStyleById.get(id)?.s };
   // Inspector color/width inputs edit layers in place.
@@ -2905,7 +2919,7 @@ function presetStyle(id, caption) {
 
 let inspectorStyleFamily = 'all', libraryStyleFamily = 'all';
 function textStyleChips(active) {
-  return ['all', ...TEXT_STYLE_FAMILIES].map(family =>
+  return [...(userTextStyles.length ? ['mine'] : []), 'all', ...TEXT_STYLE_FAMILIES].map(family =>
     `<button type="button" data-style-family="${family}" aria-pressed="${family === active}">${tr('textFamily_' + family)}</button>`).join('');
 }
 function selectTextStyleFamily(button) {
@@ -4816,6 +4830,8 @@ function textSlot(dur) {
   return { track: x.id, start: t };
 }
 function addText(styleId) {
+  syncUserTextStyles();
+  if (!textStyleById.has(styleId)) { toast(tr('styleMissing') || tr('styleDeleted')); return; }
   textBoxTool = false; $('#bTextBox')?.classList.remove('on'); $('#stage').classList.remove('text-box-tool');
   snapshot();
   const st = presetStyle(styleId);
@@ -5339,7 +5355,7 @@ function inspector() {
     h.push(`<div class="grp" id="textPresetGroup"><div class="gh ghx"><span>${tr('presets')}</span><button type="button" class="ib pTog${pOpen ? ' open' : ''}" data-ptog
       aria-controls="textPresetGrid" aria-expanded="${pOpen}" aria-label="${tr('presets')}" title="${tr(pOpen ? 'showLess' : 'showMore')}">${icon('chevron-down')}</button></div>
       <div class="text-style-filters" role="group" aria-label="${tr('textFamilyLabel')}" ${pOpen ? '' : 'hidden'}>${textStyleChips(inspectorStyleFamily)}</div>
-      <div id="textPresetGrid" class="tpresets"></div></div>`);
+      <div id="textPresetGrid" class="tpresets"></div><button type="button" class="save-text-style">${tr('saveAsStyle')}</button><div class="save-style-form" hidden><input aria-label="${tr('styleName')}" value="${tr('styleDefaultName', { n: userTextStyles.length + 1 })}"><button type="button" data-save-style>${tr('save')}</button><button type="button" data-cancel-style>${tr('cancel')}</button></div></div>`);
     h.push(grp('font', `<div class="f"><button class="fontbtn" id="fontBtn" style="font-family:'${esc(st.font)}',Cairo">${esc(st.font)}${icon('chevron-down')}</button></div>` +
       `<div class="row2">${fld.range('style.size', 'size', 20, 260, 1, it)}${fld.select('style.weight', 'weight', [200, 400, 600, 700, 800, 900].map(w => [w, tr('w' + w)]), it)}</div>` +
       `<div class="tbar"><span>${tr('pattern')}</span><div class="tg">` +
@@ -6085,14 +6101,77 @@ $('#inspBody').addEventListener('click', e => {
   const pr = e.target.closest('[data-tpreset]');
   if (pr) {
     const id = pr.dataset.tpreset;
+    const preset = textStyleById.get(id);
+    if (!preset) return;
     const hadFocus = document.activeElement === pr;
     snapshot();
-    const { size, font, weight, dir } = it.style;
-    const ps = textStyleById.get(id).s;
-    it.style = { ...presetStyle(id, it.track === 'c1'), size, ...(dir ? { dir } : {}), ...(ps.font ? {} : { font, weight }) };
+    const targets = (msel.size > 1 && msel.has(it.id) ? [...msel].map(item).filter(x => x && isText(x)) : [it]);
+    for (const target of targets) {
+      const before = { text: target.text, style: target.style };
+      const base = presetStyle(id, target.track === 'c1');
+      const ps = preset.s || {};
+      const applied = applySavedStyle(before, base);
+      target.style = { ...applied.style, ...(ps.font ? {} : { font: target.style.font, weight: target.style.weight }) };
+    }
     refresh();
     if (hadFocus) $(`[data-tpreset="${id}"]`)?.focus({ preventScroll: true });
   }
+});
+$('#inspBody').addEventListener('click', e => {
+  if (e.target.closest('.save-text-style')) { const f = $('.save-style-form'); f.hidden = false; f.querySelector('input').focus(); f.querySelector('input').select(); return; }
+  if (e.target.closest('[data-cancel-style]')) { $('.save-style-form').hidden = true; return; }
+  if (e.target.closest('[data-save-style]')) { const input = $('.save-style-form input'); saveTextStyle(input.value, item(sel)); return; }
+  const rename = e.target.closest('[data-style-rename]');
+  if (rename) { renameTextStyle(rename.dataset.styleRename, rename.value); return; }
+});
+$('#inspBody').addEventListener('keydown', e => {
+  handleStyleInputKey(e);
+});
+$('#textStyles').addEventListener('keydown', handleStyleInputKey);
+function handleStyleInputKey(e) {
+  if (!e.target.matches('.save-style-form input, [data-style-rename]') || !['Enter', 'Escape'].includes(e.key)) return;
+  e.stopPropagation(); e.preventDefault();
+  if (e.key === 'Escape') { if (e.target.matches('.save-style-form input')) $('.save-style-form').hidden = true; else renderTextStyleCards(); return; }
+  commitStyleInput(e.target);
+}
+function commitStyleInput(input) {
+  if (input.dataset.committed) return;
+  input.dataset.committed = '1';
+  if (input.matches('.save-style-form input')) {
+    if (input.value.trim()) saveTextStyle(input.value, item(sel)); else $('.save-style-form').hidden = true;
+  } else if (input.value.trim()) renameTextStyle(input.dataset.styleRename, input.value);
+  else renderTextStyleCards();
+}
+$('#inspBody').addEventListener('focusout', e => { if (e.target.matches('.save-style-form input, [data-style-rename]')) commitStyleInput(e.target); });
+$('#textStyles').addEventListener('focusout', e => { if (e.target.matches('[data-style-rename]')) commitStyleInput(e.target); });
+function persistMyStyles() { lsSet('kadr.myStyles', userTextStyles); syncUserTextStyles(); }
+function renderMyStyleFilters() {
+  if (!userTextStyles.length) { if (inspectorStyleFamily === 'mine') inspectorStyleFamily = 'all'; if (libraryStyleFamily === 'mine') libraryStyleFamily = 'all'; }
+  const inspectorFilters = $('#textPresetGroup .text-style-filters'), libraryFilters = $('#textStyleFilters');
+  if (inspectorFilters) inspectorFilters.innerHTML = textStyleChips(inspectorStyleFamily);
+  if (libraryFilters) libraryFilters.innerHTML = textStyleChips(libraryStyleFamily);
+}
+function saveTextStyle(name, it) {
+  if (!it || !isText(it)) return;
+  const used = new Set(userTextStyles.map(x => x.name));
+  let n = 1, defaultName; do { defaultName = tr('styleDefaultName', { n: n++ }); } while (used.has(defaultName));
+  userTextStyles.push({ id: 'u_' + uid(), name: name.trim() || defaultName, s: makeSavedStyle(it.style), at: Date.now() });
+  persistMyStyles(); inspectorStyleFamily = libraryStyleFamily = 'mine'; inspector(); renderTextStyleCards();
+}
+function renameTextStyle(id, name) { const style = userTextStyles.find(x => x.id === id); if (!style) return; style.name = name.trim() || style.name; persistMyStyles(); renderMyStyleFilters(); renderInspectorStyles(); renderTextStyleCards(); }
+function updateTextStyle(id) { const style = userTextStyles.find(x => x.id === id), it = item(sel); if (!style || !it || !isText(it)) return; style.s = makeSavedStyle(it.style); style.at = Date.now(); persistMyStyles(); renderMyStyleFilters(); renderInspectorStyles(); renderTextStyleCards(); }
+function deleteTextStyle(id) {
+  const wasFav = isFav('style', id);
+  const old = userTextStyles; userTextStyles = old.filter(x => x.id !== id); persistMyStyles(); renderMyStyleFilters(); renderInspectorStyles(); renderTextStyleCards();
+  if (wasFav) { favs = { ...favs, style: (favs.style || []).filter(x => x !== id) }; lsSet('kadr.favs', favs); }
+  toast(tr('styleDeleted'), { label: tr('undo'), run: () => { userTextStyles = old; if (wasFav) { favs = { ...favs, style: [...(favs.style || []), id] }; lsSet('kadr.favs', favs); } persistMyStyles(); renderMyStyleFilters(); renderInspectorStyles(); renderTextStyleCards(); } });
+}
+// the inspector grid is re-rendered, so listen on the document (both grids)
+document.addEventListener('contextmenu', e => {
+  const button = e.target.closest('#textPresetGrid [data-tpreset], #textStyles [data-style]'), id = button?.dataset.tpreset || button?.dataset.style;
+  if (!id?.startsWith('u_')) return;
+  e.preventDefault();
+  ctxMenu(e, [['styleRename', () => { button.innerHTML = `<input data-style-rename="${id}" value="${esc(userTextStyles.find(x => x.id === id)?.name || '')}">`; button.querySelector('input').focus(); button.querySelector('input').select(); }], ['styleUpdate', () => updateTextStyle(id)], ['styleDelete', () => deleteTextStyle(id), 'danger']]);
 });
 $('#inspBody').addEventListener('change', e => {
   editing = false;
@@ -7604,14 +7683,20 @@ function renderPresetGrid(grid, html, surface) {
 }
 function renderInspectorStyles() {
   const grid = $('#textPresetGrid');
+  if (!grid) return;
   const open = $('#textPresetGroup [data-ptog]').getAttribute('aria-expanded') === 'true';
-  const presets = !open ? TEXT_STYLES.slice(0, 8) : TEXT_STYLES.filter(p => inspectorStyleFamily === 'all' || p.family === inspectorStyleFamily);
-  renderPresetGrid(grid, presets.map(({ id }) => `<button type="button" data-tpreset="${id}" aria-label="${id}" title="${id}"></button>`).join(''), 'inspector');
+  syncUserTextStyles();
+  for (const cache of Object.values(presetSwatches)) cache.clear();
+  const mine = textStylePresets.filter(p => p.family === 'mine');
+  const presets = !open ? [...mine, ...TEXT_STYLES.slice(0, 8)] : textStylePresets.filter(p => (inspectorStyleFamily === 'all' || p.family === inspectorStyleFamily) && (inspectorStyleFamily !== 'mine' || p.family === 'mine'));
+  renderPresetGrid(grid, presets.map(({ id, name }) => `<button type="button" data-tpreset="${id}" aria-label="${esc(name || id)}" title="${esc(name || id)}"></button>`).join(''), 'inspector');
 }
 function renderTextStyleCards() {
-  const presets = TEXT_STYLES.filter(p => libraryStyleFamily === 'all' || p.family === libraryStyleFamily);
+  syncUserTextStyles();
+  for (const cache of Object.values(presetSwatches)) cache.clear();
+  const presets = textStylePresets.filter(p => libraryStyleFamily === 'all' || p.family === libraryStyleFamily);
   renderPresetGrid($('#textStyles'), favFirst('style', presets.map(p => p.id)).map(id =>
-    `<button type="button" class="card" data-style="${id}" aria-label="${id}" title="${id}">
+    `<button type="button" class="card" data-style="${id}" aria-label="${esc(textStyleById.get(id)?.name || id)}" title="${esc(textStyleById.get(id)?.name || id)}">
       <i class="plus" title="${tr('addText')}">${icon('plus')}</i>${favStar('style', id)}</button>`).join(''), 'library');
 }
 function renderLibCards() {
@@ -11680,7 +11765,7 @@ const mcpPic = async time => {
 const MCP = {
   get_project: () => ({ w: P.w, h: P.h, fps: P.fps, name: P.name, duration: +total().toFixed(3), playhead: +t.toFixed(3), tracks: P.tracks, groups: P.groups,
     media: Object.fromEntries(Object.entries(P.media).map(([id, m]) => [id, { kind: m.kind, name: m.name, dur: m.dur, w: m.w, h: m.h, path: m.path, fill: m.fill, adj: m.adj }])), items: P.items, markers: P.markers }),
-  catalog: () => ({ text_styles: TEXT_STYLES.map(s => s.id), text_style_fields: textDefaults(), text_anim_in: ANIM_IN, text_anim_out: ANIM_OUT, text_anim_loop: ANIM_LOOP,
+  catalog: () => ({ text_styles: [...TEXT_STYLES.map(s => s.id), ...userTextStyles.map(s => s.id)], text_style_fields: textDefaults(), text_anim_in: ANIM_IN, text_anim_out: ANIM_OUT, text_anim_loop: ANIM_LOOP,
     clip_anim_in: Object.keys(S.VA_IN), clip_anim_out: Object.keys(S.VA_OUT), clip_anim_loop: Object.keys(S.VA_LOOP),
     transitions: [...S.TRANS, ...S.GLT], fx: S.FX, filters: Object.keys(S.PRESETS), layers: LAYERS, blends: ['normal', ...Object.keys(BLENDS)],
     keyframe_props: S.KF, ratios: Object.keys(ASPECTS) }),
