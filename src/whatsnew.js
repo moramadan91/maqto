@@ -77,6 +77,17 @@
       rect(246, 98, 74, 52, accent) + path('M258 132h50', 'opacity=".5"') + path('M60 70h40', 'opacity=".35"'),
     alpha: () => rect(45, 45, 270, 110) + path('M45 100h270M180 45v110', 'opacity=".25"') +
       '<circle cx="180" cy="100" r="34" stroke="var(--accent)"/>' + path('M84 128l26-24 18 14m92-30 22-14', 'opacity=".5"') + path('M166 100h28m-14-14v28', accent),
+    clippingMask: () => rect(53, 54, 108, 92) + path('M68 125l24-34 22 22 17-16 20 28', accent) +
+      path('M199 64h108v82H199zM216 126l22-28 17 18 17-24 25 34', 'stroke="currentColor"') + rect(225, 78, 57, 48, accent),
+    cornerPin: () => rect(73, 43, 214, 114) + path('M73 43l214 0-46 114H117Z', accent) +
+      '<circle cx="73" cy="43" r="5" fill="var(--accent)"/><circle cx="287" cy="43" r="5" fill="var(--accent)"/><circle cx="241" cy="157" r="5" fill="var(--accent)"/><circle cx="117" cy="157" r="5" fill="var(--accent)"/>',
+    myStyles: () => [0, 1, 2].map((n) => rect(63 + n * 78, 52, 65, 96, n === 1 ? accent : '') +
+      path(`M${76 + n * 78} 82h38m-38 13h30m-30 13h35`, n === 1 ? accent : '')).join('') + path('M275 126l9 9 17-21', accent),
+    textAnims: () => rect(46, 47, 115, 106) + path('M63 82h75m-75 20h52m-52 20h66', 'opacity=".55"') +
+      path('M166 100h31m-9-9 9 9-9 9', accent) + rect(211, 47, 103, 106, accent) + path('M229 85h65m-65 18h45m-45 18h55', accent),
+    laneDrag: () => [0, 1, 2].map(n => rect(48, 47 + n * 48, 264, 31, n === 1 ? 'opacity=".35"' : '') +
+      rect(n === 1 ? 179 : 79, 51 + n * 48, n === 1 ? 91 : 94, 23, n === 1 ? accent : '')).join('') +
+      path('M168 42v115m-6-8 6 8 6-8', accent),
   };
   const art = kind => `<svg viewBox="0 0 360 200" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">${scenes[kind]()}</svg>`;
 
@@ -215,6 +226,30 @@
         where: { ar: 'اختار كليب فيديو ← الخصائص ← فيديو ← تثبيت الفيديو', en: 'Select a video clip → Inspector → Video → Stabilize' },
         ar: { title: 'تثبيت الفيديو', body: 'قلّل اهتزاز الكاميرا في لقطات الموبايل. ظبّط القوة واستخدم التكبير التلقائي عشان تخفي الحواف.' },
         en: { title: 'Video stabilization', body: 'Steady shaky phone footage. Adjust the strength and use Auto-zoom to hide the edges.' } },
+    ],
+  }, {
+    version: '1.0.49',
+    steps: [
+      { id: 'clippingMask', icon: 'layers', art: art('clippingMask'), target: '[data-k="clipBelow"]', panel: 'insp',
+        where: { ar: 'اختار كليب ← الخصائص ← الدمج ← قص على الطبقة اللي تحتها', en: 'Select a clip → Inspector → Blend → Clip to layer below' },
+        ar: { title: 'قص على الطبقة اللي تحتها', body: 'خلّي الكليب يظهر بس جوه المناطق المعتمة في الطبقة اللي تحته.' },
+        en: { title: 'Clip to layer below', body: 'Show a clip only where the layer below is opaque.' } },
+      { id: 'cornerPin', icon: 'crop', art: art('cornerPin'), target: '#pinOn', panel: 'insp',
+        where: { ar: 'اختار كليب فيديو ← الخصائص ← فيديو ← تثبيت الزوايا', en: 'Select a video clip → Inspector → Video → Corner pin' },
+        ar: { title: 'تثبيت الزوايا', body: 'اسحب الزوايا الأربع على المعاينة عشان تغيّر منظور الكليب.' },
+        en: { title: 'Corner pin', body: 'Drag the four corners on the preview to change a clip’s perspective.' } },
+      { id: 'myStyles', icon: 'save', art: art('myStyles'), target: '.save-text-style', panel: 'insp',
+        where: { ar: 'اختار نص ← الخصائص ← النص ← احفظ كستايل', en: 'Select a text clip → Inspector → Text → Save as style' },
+        ar: { title: 'ستايلاتك', body: 'احفظ شكل النص كستايل واستخدمه تاني من فئة «ستايلاتي». الستايلات محفوظة على جهازك.' },
+        en: { title: 'My styles', body: 'Save a text look as a style and reuse it from My styles. Styles are saved on this device.' } },
+      { id: 'textAnims', icon: 'captions', art: art('textAnims'), target: '#bTextBox', panel: 'text',
+        where: { ar: 'النصوص ← أداة مربع نص؛ حركات النص في الخصائص ← الحركة', en: 'Text → Text box tool; text animations are in Inspector → Animation' },
+        ar: { title: 'حركات النص ومربع النص', body: 'اختار حركة دخول أو خروج من مكتبة حركات النص، أو ارسم مربع نص بالسحب. وتقدر تضيف كابشن عادي وانتقالات في المنتصف.' },
+        en: { title: 'Text animations and text boxes', body: 'Choose an entrance or exit from the text animation library, or drag to draw a text box. Plain captions and centered transitions are also available.' } },
+      { id: 'laneDrag', icon: 'move-horizontal', art: art('laneDrag'),
+        where: { ar: 'التايملاين ← اسحب كليب لمسار تاني', en: 'Timeline → Drag a clip to another lane' },
+        ar: { title: 'نقل الكليبات بين المسارات', body: 'المسارات ما بتتغيرش وإنت بتسحب، وخط بيوضح الكليب هيروح فين. لما تسيبه، لو الكليب لوحده في مساره المسار كله بيتنقل، وإلا بيتعمل مسار جديد.' },
+        en: { title: 'Move clips between lanes', body: 'Lanes stay put while you drag, with a line showing the destination. On drop, the clip’s lane moves if it is alone; otherwise a new lane is inserted.' } },
     ],
   }];
 

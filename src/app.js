@@ -8466,7 +8466,8 @@ function showWhatsNewTarget(step) {
   if (step.id === 'interchange') return exportTimelineDialog();
   if (step.panel) revealPanel(step.panel);
   if (step.id === 'stabilize' && stabMedia(item(sel))) { inspTab = 'tVideo'; inspector(); }
-  if ((step.id === 'fonts' || step.id === 'textPresets') && sel && item(sel) && isText(item(sel))) { inspTab = 'tText'; inspector(); }
+  if ((step.id === 'clippingMask' || step.id === 'cornerPin') && sel && item(sel) && !isText(item(sel)) && media(item(sel))?.kind !== 'audio') { inspTab = 'tVideo'; inspector(); }
+  if ((step.id === 'fonts' || step.id === 'textPresets' || step.id === 'myStyles' || step.id === 'textAnims') && sel && item(sel) && isText(item(sel))) { inspTab = 'tText'; inspector(); }
   const control = step.target && $(step.target);
   const target = control?.getClientRects().length ? control : null;
   const el = target || (step.panel && dockPanels[step.panel]);
