@@ -2533,19 +2533,51 @@ function drawAdj(ctx, it, lt) {
   ctx.restore();
 }
 // ov = {id, lt}: draw that clip at its own local time (animation preview) whatever the playhead says.
+function drawClipBaseMask(target, project, it, at, textHook) {
+  const tracks = project.tracks.filter(x => x.kind !== 'audio'), i = tracks.findIndex(x => x.id === it.track);
+  if (i < 0) return;
+  const bt = tracks[i + 1];
+  if (!bt) return;
+  if (bt.kind === 'text') textHook?.(bt.id, target, true);
+  else for (const b of project.items.filter(x => x.track === bt.id && !isText(x) && !project.media[x.media]?.adj).sort((a, b) => a.start - b.start)) drawItem(target, b, at, null, undefined, true, false, project);
+}
+function applyClipBaseMask(ctx, project, it, at) {
+  const c = ctx.canvas, mask = document.createElement('canvas'); mask.width = c.width; mask.height = c.height;
+  const g = mask.getContext('2d'); g.setTransform(ctx.getTransform());
+  drawClipBaseMask(g, project, it, at, tid => {
+    for (const text of project.items.filter(x => x.track === tid && isText(x) && !x.hidden)) drawTextItem(g, project, text, at - text.start);
+  });
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'destination-in'; ctx.drawImage(mask, 0, 0); ctx.restore();
+}
 function drawVisual(ctx, time, ov, textHook) {
   const project = playbackProject ?? P;
+  const clipMasks = new Map();
+  const drawClipped = (it, tid) => {
+    const c = ctx.canvas, ensure = canvas => { if (canvas.width !== c.width || canvas.height !== c.height) { canvas.width = c.width; canvas.height = c.height; } };
+    let mask = clipMasks.get(tid);
+    if (!mask) {
+      mask = document.createElement('canvas'); ensure(mask);
+      const g = mask.getContext('2d'); g.setTransform(ctx.getTransform()); drawClipBaseMask(g, project, it, time, textHook);
+      clipMasks.set(tid, mask);
+    }
+    const layer = clipLayer; ensure(layer);
+    const g = layer.getContext('2d'); g.setTransform(ctx.getTransform()); g.clearRect(0, 0, c.width, c.height);
+    drawItem(g, it, time, ov, undefined, true, false, project);
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'destination-in'; g.drawImage(mask, 0, 0); g.restore();
+    ctx.drawImage(layer, 0, 0);
+  };
   ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, P.w, P.h);
-  for (const tr0 of P.tracks.filter(x => x.kind !== 'audio').reverse()) { // bottom of the stack first
+  ctx.fillRect(0, 0, project.w, project.h);
+  for (const tr0 of project.tracks.filter(x => x.kind !== 'audio').reverse()) { // bottom of the stack first
     const tid = tr0.id;
-    if (tr0.kind === 'text') { if (textHook) textHook(tid); continue; }
+    if (tr0.kind === 'text') { if (textHook) textHook(tid, ctx, false); continue; }
     // by start time: a clip's frozen tail is drawn under the next clip's transition
     // a shader transition draws its two clips into their own layers and mixes them
     const gt = glTransAt(tid, time, ov);
     for (const it of project.items.filter(i => i.track === tid && !isText(i)).sort((a, b) => a.start - b.start)) {
       if (gt && (it === gt.a || it === gt.b)) { if (it === gt.b) drawGlTrans(ctx, gt, time, undefined, undefined, project); continue; }
-      drawItem(ctx, it, time, ov, undefined, false, false, project);
+      if (it.clipBelow && !isText(it) && !project.media[it.media]?.adj) drawClipped(it, tid);
+      else drawItem(ctx, it, time, ov, undefined, false, false, project);
     }
   }
 }
@@ -2553,6 +2585,7 @@ function drawVisual(ctx, time, ov, textHook) {
 // WebKit ignores the blend mode when it draws a <video> straight onto a canvas, so a blended clip is
 // drawn into its own layer first and that layer is blended onto the frame.
 const blendLayer = document.createElement('canvas');
+const clipLayer = document.createElement('canvas');
 // Layout uses source metadata. Only texture sampling uses the decoder's pixel dimensions.
 function sampleScale(src, m) {
   return [(src.videoWidth || src.naturalWidth || src.width || m.w) / m.w,
@@ -2566,7 +2599,7 @@ function drawItem(ctx, it, time, ov, srcOv, flat, noFx, project = P) {
       const lt = pv ? ov.lt : time - it.start, q = S.vaFx(it, lt);
       if (q && !(it.blend && it.blend !== 'normal' && !flat)) return drawFx(ctx, it, time, ov, srcOv, flat, q, lt, project);
     }
-    if (!flat && it.blend && it.blend !== 'normal' && BLENDS[it.blend]) {
+    if (!flat && !it.clipBelow && it.blend && it.blend !== 'normal' && BLENDS[it.blend]) {
       const c = ctx.canvas, g = blendLayer.getContext('2d');
       if (blendLayer.width !== c.width || blendLayer.height !== c.height) { blendLayer.width = c.width; blendLayer.height = c.height; }
       g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.setTransform(ctx.getTransform());
@@ -2774,6 +2807,7 @@ function drawGlTrans(ctx, gt, time, srcA, srcB, project = P) {
   drawItem(GLX.B.getContext('2d'), gt.b, Math.max(time, gt.b.start), null, srcB || ((project === P || project === playbackProject) && time < gt.b.start ? headSrc(gt.b) : undefined), false, false, project);
   try { ctx.drawImage(GLX.main.frame(gt.id, GLX.A, GLX.B, gt.q, gt.dir, gt.ease), 0, 0, project.w, project.h); }
   catch (e) { console.error(e); ctx.drawImage(gt.q < 0.5 ? GLX.A : GLX.B, 0, 0, project.w, project.h); }
+  if (gt.a.clipBelow || gt.b.clipBelow) applyClipBaseMask(ctx, project, gt.b, time);
 }
 
 // Caption templates: a style plus an animation, applied to one caption or all of them.
@@ -3145,13 +3179,13 @@ function draw() {
   let ap = animPreview && item(animPreview.id);
   if (animPreview && (!ap || ap.id !== sel || inspTab !== 'tAnim')) { animPreview = null; ap = null; }
   textBoxes.clear();
-  const vt = visibleTexts(playbackProject ?? P, t);
-  const render = ctx => drawVisual(ctx, t, ap && !isText(ap) ? { id: ap.id, lt: animPreviewLt(ap) } : null, tid => {
+  const textProject = playbackProject ?? P, vt = visibleTexts(textProject, t);
+  const render = ctx => drawVisual(ctx, t, ap && !isText(ap) ? { id: ap.id, lt: animPreviewLt(ap) } : null, (tid, target = ctx, forMask = false) => {
     for (const it of vt) if (it.track === tid && (!ap || it.id !== ap.id)) {
-      const rest = !playing && !animPreview && it.id === sel && t - it.start < num(it.inDur, 0.5);
-      drawTextItem(ctx, P, rest ? { ...it, anim: 'none' } : it, t - it.start);
+      const rest = !forMask && !playing && !animPreview && it.id === sel && t - it.start < num(it.inDur, 0.5);
+      drawTextItem(target, textProject, rest ? { ...it, anim: 'none' } : it, t - it.start);
     }
-    if (ap && isText(ap) && ap.track === tid) drawTextItem(ctx, P, ap, animPreviewLt(ap));
+    if (ap && isText(ap) && ap.track === tid) drawTextItem(target, textProject, ap, animPreviewLt(ap));
   });
   objectGeometry = depthGeometry = null;
   objectDrawing = true;
@@ -4099,7 +4133,7 @@ function renderTimeline() {
         `<div class="h l"></div>${S.transIn(P, it) && !S.GLT.includes(it.trans.id) ? `<b class="trn" data-trn="${it.id}" title="${tr('tr_' + it.trans.id)}">${icon('arrow-right-left')}</b>` : ''}
         ${!media(it)?.angles && hasSound(media(it)) ? waveHtml(it) : ''}<span${strip ? ` class="filmstrip-label" dir="${LANG === 'ar' ? 'rtl' : 'ltr'}"` : ''}>${clipLabel(it)}</span>${multicamBoundaries(it)}${sceneTicks(it)}
         ${kfTimes(it).filter(x => x >= 0 && x <= it.dur).map(x => `<i class="kfd" data-kt="${x}" style="left:calc(${x}px * var(--pps))"></i>`).join('')}${pxBar(it, 'tl')}<div class="h r"></div>`;
-      return `<div class="clip k-${kind}${strip ? ' filmstrip-clip' : ''}${isSel(it.id) ? ' sel' : ''}${it.hidden ? ' off' : ''}" data-id="${it.id}" style="left:calc(${it.start}px * var(--pps));width:max(4px, calc(${it.dur}px * var(--pps)))">${body}</div>`;
+      return `<div class="clip k-${kind}${it.clipBelow ? ' clipbelow' : ''}${strip ? ' filmstrip-clip' : ''}${isSel(it.id) ? ' sel' : ''}${it.hidden ? ' off' : ''}"${it.clipBelow ? ` title="${esc(tr('clipBelow'))}"` : ''} data-id="${it.id}" style="left:calc(${it.start}px * var(--pps));width:max(4px, calc(${it.dur}px * var(--pps)))">${body}</div>`;
     }).join('');
     return `<div class="row${tall}${x.id === 'v1' ? ' main' : ''}${x.locked ? ' locked' : ''}" data-track="${x.id}">${blocks}${trBoxes(clipsOnLane)}</div>`;
   }).join('');
@@ -5287,7 +5321,7 @@ function inspector() {
       fld.range('rotate', 'rotation', -180, 180, 1, ai) +
       fld.range('opacity', 'opacity', 0, 1, 0.01, ai, 1) +
       `<div class="inl">${fld.check('flipH', 'flipH', it)}${fld.check('flipV', 'flipV', it)}</div>`));
-    h.push(grp('blendSec', fld.select('blend', 'blendMode', ['normal', ...Object.keys(BLENDS)].map(x => [x, tr('bm_' + x)]), it) + `<p class="hint">${tr('blendHint')}</p>`));
+    h.push(grp('blendSec', fld.select('blend', 'blendMode', ['normal', ...Object.keys(BLENDS)].map(x => [x, tr('bm_' + x)]), it).replace('<select ', `<select${it.clipBelow ? ' disabled' : ''} `) + `<p class="hint">${tr('blendHint')}</p>` + fld.check('clipBelow', 'clipBelow', it) + `<p class="hint">${tr('clipBelowHint')}</p>${it.clipBelow ? `<p class="hint">${LANG === 'ar' ? 'يتم تجاهل وضع الدمج عند قص الطبقة.' : 'Blend mode is ignored while this clip is clipped.'}</p>` : ''}`));
     h.push(grp('fxSec', fld.select('fx.id', 'effect', [['', tr('fx_none')], ...S.FX.map(x => [x, tr('fx_' + x)])], it) +
       (S.fxOf(it) ? fld.range('fx.a', 'fxAmt', 0, 1, 0.01, it, 0.5) : '')));
     if (stabMedia(it)) h.push(stabInspector(it));
@@ -8292,8 +8326,11 @@ function toast(msg, action) {
 function textGroups(Q) {
   const out = [];
   let cur = null;
+  const tracks = Q.tracks.filter(x => x.kind !== 'audio');
+  const bases = new Set(Q.items.filter(i => i.clipBelow).map(i => { const at = tracks.findIndex(x => x.id === i.track); return at < 0 ? null : tracks[at + 1]?.kind === 'text' ? tracks[at + 1].id : null; }).filter(Boolean));
   for (const x of Q.tracks.filter(x => x.kind !== 'audio').reverse()) {
     if (x.kind !== 'text') { cur = null; continue; }
+    if (bases.has(x.id)) { cur = null; out.push([x.id]); continue; }
     if (!cur) out.push(cur = []);
     cur.push(x.id);
   }
@@ -8472,7 +8509,7 @@ async function renderRich(project, work, fps, fills, visuals) {
           ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, project.w, project.h);
           const src = fills[b.id] ? await decodedFill(fills[b.id], times[i]) : image || fr[i];
           setObjectRaster(project, [[b.id, masks[i]]]);
-          try { drawItem(ctx, b, b.start + lt, null, src, false, false, project); }
+          try { drawItem(ctx, b, b.start + lt, null, src, false, false, project); if (b.clipBelow) applyClipBaseMask(ctx, project, b, b.start + lt); }
           finally { objectRaster.delete(project); }
           const name = `r${gi}_${si}_${String(f0 + i).padStart(5, '0')}.png`;
           await png(name); names.push({ name, frames: 1 });

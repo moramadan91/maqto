@@ -144,6 +144,21 @@
       fc.push(`color=c=black${alpha ? '@0' : ''}:s=${W}x${H}:r=${fps}:d=${f3(T)},format=${alpha ? 'yuva420p' : 'yuv420p'}[b0]`);
       // text layers (rasterized per group of adjacent text tracks) go in at their track's place in the stack
       const stack = p.tracks.filter(x => x.kind !== 'audio').map(x => x.id).reverse(), pos = id => id == null ? Infinity : stack.indexOf(id);
+      const clipBase = it => { const k = p.tracks.filter(x => x.kind !== 'audio'), i = k.findIndex(x => x.id === it.track); return i < 0 ? undefined : k[i + 1]?.id; };
+      const clipBases = new Set(vis.filter(i => i.clipBelow).map(clipBase).filter(Boolean));
+      const trackList = p.tracks.filter(x => x.kind !== 'audio');
+      const clipConsumers = new Map();
+      vis.filter(i => i.clipBelow && clipBase(i)).forEach(i => {
+        const b = clipBase(i); if (!clipConsumers.has(b)) clipConsumers.set(b, []); clipConsumers.get(b).push(i);
+      });
+      const visualBases = new Set([...clipBases].filter(id => trackList.find(x => x.id === id)?.kind === 'video' && vis.some(i => i.track === id && !p.media[i.media]?.adj)));
+      const visualClear = new Map(), clipMaskUse = new Map();
+      for (const id of visualBases) {
+        const label = `cb_${id}_0`;
+        fc.push(`color=c=black@0:s=${W}x${H}:r=${fps}:d=${f3(T)},format=yuva420p[${label}]`);
+        visualClear.set(id, label);
+      }
+      const baseMasks = new Map();
       const tls = [...(o.textLists || (o.textList ? [{ path: o.textList, track: null }] : [])).map(x => ({ ...x, at: pos(x.track) })),
         ...(o.transLists || []).map(x => ({ ...x, at: pos(x.track) + 0.5 }))].sort((a, b) => a.at - b.at); // a shader transition sits just above its own track
       let tn = 0;
@@ -151,7 +166,16 @@
         while (tls.length && tls[0].at < before) {
           const x = tls.shift(), k = n++;
           args.push('-reinit_filter', '0', '-f', 'concat', '-safe', '0', '-i', x.path); // opaque and clear PNGs differ in format: keep one graph
-          fc.push(`[${k}:v]format=rgba${x.start != null ? `,scale=${W}:${H},setpts=PTS+${f3(x.start)}/TB` : ''}[tx${tn}]`, `[${base}][tx${tn}]overlay=0:0:eof_action=pass[bt${tn}]`);
+          if (clipBases.has(x.track) && !visualBases.has(x.track)) {
+            const consumers = clipConsumers.get(x.track) || [];
+            fc.push(`[${k}:v]format=rgba${x.start != null ? `,scale=${W}:${H},setpts=PTS+${f3(x.start)}/TB` : ''},split[tx${tn}][txm${tn}]`, `[txm${tn}]alphaextract[txa${tn}]`);
+            const labels = consumers.map((_, q) => `txa${tn}_${q}`);
+            if (labels.length > 1) fc.push(`[txa${tn}]split=${labels.length}${labels.map(x => `[${x}]`).join('')}`);
+            else if (labels.length === 1) fc.push(`[txa${tn}]copy[${labels[0]}]`);
+            consumers.forEach((consumer, q) => clipMaskUse.set(consumer.id, labels[q]));
+            baseMasks.set(x.track, `txa${tn}`);
+          } else fc.push(`[${k}:v]format=rgba${x.start != null ? `,scale=${W}:${H},setpts=PTS+${f3(x.start)}/TB` : ''}[tx${tn}]`);
+          fc.push(`[${base}][tx${tn}]overlay=0:0:eof_action=pass[bt${tn}]`);
           base = `bt${tn++}`;
         }
       };
@@ -170,6 +194,7 @@
           return;
         }
         const k = input(it0), m = p.media[it0.media], it = S.bakeVa(it0, W, H), g = S.grade(it), C = S.srcCrop(it, m);
+        const baseTrack = clipBase(it0);
         const kf = S.hasKf(it, S.VIS_KF) ? it.kf : null, LP = it._loop ? S.VA_LOOP[it._loop] : null, sm = !it._lin;
         const LK = { scale: 's', rotate: 'r', x: 'dx', y: 'dy' };
         const has = f => !!(kf && kf[f] && kf[f].length) || !!(LP && LP.e[LK[f]]);
@@ -341,14 +366,38 @@
         if (TIB && S.TR_MOVE[TIB.id]) shift(S.TR_MOVE[TIB.id].b, it.start, TIB.d / 2);
         if (TOB && S.TR_MOVE[TOB.id]) shift(S.TR_MOVE[TOB.id].a, it.start + it.dur - TOB.d / 2, TOB.d / 2);
         const BM = it.blend && S.BLEND_FF[it.blend];
-        if (BM) { // blend mode: place the layer on a clear frame, blend it with everything below, keep only where the layer is
+        let layerLabel = `v${j}`;
+        if (visualClear.has(it0.track)) {
+          const oldClear = visualClear.get(it0.track), nextClear = `cb_${it0.track}_${j + 1}`;
+          fc.push(`[v${j}]split[vmain${j}][vbcopy${j}]`, `[${oldClear}][vbcopy${j}]overlay=x=${tx}:y=${ty}:eof_action=pass[${nextClear}]`);
+          layerLabel = `vmain${j}`;
+          visualClear.set(it0.track, nextClear);
+        }
+        if (it0.clipBelow && (baseMasks.has(baseTrack) || visualClear.has(baseTrack))) {
+          let mask = clipMaskUse.get(it0.id);
+          if (visualClear.has(baseTrack)) {
+            const consumers = clipConsumers.get(baseTrack) || [];
+            const extracted = `cbm_${baseTrack}`;
+            if (!baseMasks.has(baseTrack)) {
+              fc.push(`[${visualClear.get(baseTrack)}]alphaextract[${extracted}]`);
+              const labels = consumers.map((_, q) => `cbm_${baseTrack}_${q}`);
+              if (labels.length > 1) fc.push(`[${extracted}]split=${labels.length}${labels.map(x => `[${x}]`).join('')}`);
+              else if (labels.length === 1) fc.push(`[${extracted}]copy[${labels[0]}]`);
+              consumers.forEach((consumer, q) => clipMaskUse.set(consumer.id, labels[q]));
+              baseMasks.set(baseTrack, extracted);
+            }
+            mask = clipMaskUse.get(it0.id);
+          }
+          fc.push(`color=c=black@0:s=${W}x${H}:r=${fps}:d=${f3(T)},format=yuva420p[cc${j}]`, `[cc${j}][${layerLabel}]overlay=x=${tx}:y=${ty}:eof_action=pass,format=yuva444p,split[cy${j}][cz${j}]`, `[cz${j}]alphaextract[ca${j}]`, `[ca${j}][${mask}]blend=all_mode=multiply[cm${j}]`, `[cy${j}][cm${j}]alphamerge[cv${j}]`, `[${base}][cv${j}]overlay=0:0:eof_action=pass[b${j + 1}]`);
+        } else if (it0.clipBelow) { fc.push(`[${layerLabel}]nullsink`, `[${base}]null[b${j + 1}]`); } // no base stream: Photoshop clipping to an empty layer is invisible
+        else if (BM) { // blend mode: place the layer on a clear frame, blend it with everything below, keep only where the layer is
           const [bx, lg] = BM[1] ? [`lg${j}`, `bx${j}`] : [`bx${j}`, `lg${j}`];
           fc.push(`color=c=black@0:s=${W}x${H}:r=${fps}:d=${f3(T)},format=yuva420p[cl${j}]`,
-            `[cl${j}][v${j}]overlay=x=${tx}:y=${ty}:eof_action=pass,format=yuva444p,split[ly${j}][lz${j}]`, `[lz${j}]alphaextract[la${j}]`,
+            `[cl${j}][${layerLabel}]overlay=x=${tx}:y=${ty}:eof_action=pass,format=yuva444p,split[ly${j}][lz${j}]`, `[lz${j}]alphaextract[la${j}]`,
             `[${base}]split[bs${j}][bt${j}]`, `[bs${j}]format=gbrp[bx${j}]`, `[ly${j}]format=gbrp[lg${j}]`,
             `[${bx}][${lg}]blend=all_mode=${BM[0]},format=yuv420p[bl${j}]`, `[bl${j}][la${j}]alphamerge[bm${j}]`,
             `[bt${j}][bm${j}]overlay=0:0[b${j + 1}]`);
-        } else fc.push(`[${base}][v${j}]overlay=x=${tx}:y=${ty}:eof_action=pass[b${j + 1}]`);
+        } else fc.push(`[${base}][${layerLabel}]overlay=x=${tx}:y=${ty}:eof_action=pass[b${j + 1}]`);
         base = `b${j + 1}`;
       });
       flush(Infinity);

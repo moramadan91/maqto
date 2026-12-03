@@ -283,6 +283,8 @@ body > .bar {
 }
 .clip.k-image { --c: var(--image); } .clip.k-audio { --c: var(--audio); } .clip.k-text { --c: var(--text-c); }
 .clip.k-group { --c: 115, 120, 137; }
+.clip.clipbelow { border-inline-start: 3px solid var(--accent); }
+.clip.clipbelow::before { content: '↳'; position: absolute; inset-inline-start: 3px; inset-block-start: 1px; z-index: 2; color: var(--accent); font-size: 10px; line-height: 10px; pointer-events: none; }
 .filmstrip-lane .clip:not(.filmstrip-clip) { inset-block: calc((var(--row-video) - var(--row)) / 2 + 5px) calc((var(--row-video) - var(--row)) / 2 + 4px); }
 .clip.filmstrip-clip { background: var(--well); }
 .filmstrip-canvas { position: absolute; top: 0; pointer-events: none; }

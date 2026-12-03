@@ -15,6 +15,59 @@ const vm = require('node:vm');
 const { buildArgs, concatText, chapterMetadata, atempo, loudnormFilter, LOUDNESS_TARGETS, ENCODERS } = require('../src/graph');
 const writeConcat = (d, list, fps) => { const f = path.join(d, 'text.ffconcat'); fs.writeFileSync(f, concatText(list, fps)); return f; };
 
+// clipBelow graph labels must be connected; only mapped outputs and source pads are terminal.
+{
+  const checkClipLabels = graph => {
+    const counts = new Map();
+    for (const match of graph.matchAll(/\[([^\]]+)\]/g)) counts.set(match[1], (counts.get(match[1]) || 0) + 1);
+    for (const [label, count] of counts) {
+      if (/^\d+:[va](?::\d+)?$/.test(label) || ['vout', 'aout'].includes(label)) continue;
+      assert.strictEqual(count, 2, `filter label [${label}] should be produced and consumed once (got ${count})`);
+    }
+  };
+  const graphOf = (project, opts) => {
+    const args = buildArgs(project, opts).args;
+    return args[args.indexOf('-filter_complex') + 1];
+  };
+  const p = { w: 64, h: 64, fps: 24, tracks: [{ id: 'v1', kind: 'video' }, { id: 't1', kind: 'text' }],
+    media: { m: { kind: 'video', path: 'clip.mp4', w: 64, h: 64 } },
+    items: [{ id: 'c', track: 'v1', media: 'm', start: 0, dur: 1, in: 0, clipBelow: true }] };
+  const opts = { out: 'o.mp4', textLists: [{ path: 'text.ffconcat', track: 't1' }] };
+  const graph = graphOf(p, opts);
+  checkClipLabels(graph);
+  assert(graph.includes('alphaextract') && graph.includes('alphamerge'), 'clipped video uses the text track alpha');
+  const repeated = { ...p, items: [...p.items, { ...p.items[0], id: 'c2', start: 1 }] };
+  const repeatedGraph = graphOf(repeated, opts);
+  checkClipLabels(repeatedGraph);
+  assert(/\[txa\d+\]split=2/.test(repeatedGraph), 'shared text mask is split for both clipped clips');
+  const visual = { w: 64, h: 64, fps: 24, tracks: [{ id: 'clip', kind: 'video' }, { id: 'base', kind: 'video' }],
+    media: { m: { kind: 'video', path: 'clip.mp4', w: 64, h: 64 }, b: { kind: 'video', path: 'base.mp4', w: 64, h: 64 } },
+    items: [{ id: 'base-item', track: 'base', media: 'b', start: 0, dur: 1, in: 0 },
+      { id: 'clipped', track: 'clip', media: 'm', start: 0, dur: 1, in: 0, clipBelow: true }] };
+  const visualGraph = graphOf(visual, { out: 'o.mp4' });
+  checkClipLabels(visualGraph);
+  assert(visualGraph.includes('cb_base_0') && visualGraph.includes('alphaextract[cbm_base]') && visualGraph.includes('alphamerge[cv'), 'visual base builds a clear chain and alpha mask');
+  const noBase = { ...p, tracks: [{ id: 'v1', kind: 'video' }], items: p.items };
+  const noBaseGraph = graphOf(noBase, { out: 'o.mp4' });
+  checkClipLabels(noBaseGraph);
+  assert(noBaseGraph.includes('[v0]nullsink'), 'missing base consumes the clipped layer');
+  const adjOnly = { ...visual, media: { ...visual.media, b: { kind: 'video', path: 'adj', w: 64, h: 64, adj: true } } };
+  const adjGraph = graphOf(adjOnly, { out: 'o.mp4' });
+  checkClipLabels(adjGraph);
+  assert(/\[v\d+\]nullsink/.test(adjGraph), 'adjustment-only base leaves the clipped layer invisible');
+  const old = { ...p, items: [{ ...p.items[0], clipBelow: false }] };
+  const legacy = buildArgs(old, opts).args;
+  assert(!legacy[legacy.indexOf('-filter_complex') + 1].includes('alphaextract'));
+}
+
+// textGroups ignores clipBelow items whose track is absent.
+{
+  const source = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const start = source.indexOf('function textGroups(Q) {'), end = source.indexOf('\n}', start) + 2;
+  const textGroups = vm.runInNewContext(`(${source.slice(start, end)})`);
+  assert.deepStrictEqual(Array.from(textGroups({ tracks: [{ id: 't1', kind: 'text' }, { id: 't2', kind: 'text' }], items: [{ track: 'missing', clipBelow: true }] }), x => Array.from(x)), [['t2', 't1']]);
+}
+
 // Exercise the editor's actual pure textState implementation without starting its DOM UI.
 {
   const source = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8').replace(/\r\n/g, '\n'); // Windows checkouts use CRLF
