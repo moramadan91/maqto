@@ -135,14 +135,10 @@ first.parentNode.prepend(first);
 fetch('https://api.github.com/repos/moramadan91/maqto/releases/latest')
   .then(r => (r.ok ? r.json() : Promise.reject(r.status)))
   .then(rel => {
-    for (const [id, re] of [['#mac', /\.dmg$/i], ['#win', /setup\.exe$/i]]) {
-      const a = rel.assets.find(x => re.test(x.name));
-      if (a) $(id).href = a.browser_download_url;
-    }
     version = rel.tag_name.replace(/^v/, '');
     showVer();
   })
-  .catch(() => {}); // buttons already open the releases page
+  .catch(() => {}); // version text is optional
 
 /* ---------- looping demos: play only while on screen and not paused ---------- */
 let paused = !motionOK;
