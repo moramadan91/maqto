@@ -95,6 +95,37 @@ const writeConcat = (d, list, fps) => { const f = path.join(d, 'text.ffconcat');
   assert.strictEqual(fresh.shadowOn, false); assert.strictEqual(fresh.shadows.length, 0); assert.strictEqual(fresh.hl, '#ffffff'); assert.strictEqual(fresh.hlBg, null);
 }
 
+// Vertical clip drags ignore small horizontal pointer jitter until horizontal intent is clear.
+{
+  const source = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const start = source.indexOf('const verticalDragIntent =');
+  const end = source.indexOf(';', start) + 1;
+  const verticalDragIntent = vm.runInNewContext(source.slice(start, end).replace(/^const verticalDragIntent = /, '').replace(/;$/, ''));
+  assert.strictEqual(verticalDragIntent(4, 12), true);
+  assert.strictEqual(verticalDragIntent(12, 30), false);
+  assert.strictEqual(verticalDragIntent(11, 20), false);
+}
+
+// Displayed lane insertion boundaries map around tracks omitted from the lane list.
+{
+  const source = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const start = source.indexOf('function trackSpliceIndex('), end = source.indexOf('\nfunction showLaneInsert', start);
+  const trackSpliceIndex = vm.runInNewContext(`(${source.slice(start, end)})`);
+  const a = { id: 'a' }, hidden = { id: 'hidden' }, b = { id: 'b' }, tracks = [a, hidden, b];
+  assert.strictEqual(trackSpliceIndex([a, b], 1, tracks), 2);
+  assert.strictEqual(trackSpliceIndex([a, b], 2, tracks), 3);
+  // Remove the dragged track before computing a shown-lane destination.
+  const reorder = (all, shown, id, insert) => {
+    const track = all.find(x => x.id === id), from = shown.findIndex(x => x.id === id);
+    const remaining = shown.filter(x => x.id !== id), to = Math.min(Math.max(0, insert - (from < insert ? 1 : 0)), remaining.length);
+    const next = all.filter(x => x !== track);
+    next.splice(trackSpliceIndex(remaining, to, next), 0, track);
+    return next.map(x => x.id);
+  };
+  assert.deepStrictEqual(reorder(tracks, [a, b], 'a', 2), ['hidden', 'b', 'a']);
+  assert.deepStrictEqual(reorder(tracks, [a, b], 'b', 0), ['b', 'a', 'hidden']);
+}
+
 {
   const left = S.textEdgeDrag('left', -10, 0, 0, 100, 40);
   assert.deepStrictEqual(left, { w: 110, h: 40, dx: -5, dy: 0 });

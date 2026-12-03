@@ -1,6 +1,7 @@
 'use strict';
 window.addEventListener('error', e => window.__TAURI__?.core.invoke('dev_log', { msg: `${e.message} @${e.lineno}` }));
 window.addEventListener('unhandledrejection', e => window.__TAURI__?.core.invoke('dev_log', { msg: 'rejection: ' + (e.reason && (e.reason.stack || e.reason)) }));
+window.addEventListener('error', e => window.__TAURI__?.core.invoke('dev_log', { msg: 'error: ' + (e.error?.stack || e.message) }));
 const S = window.MaqtoShared, G = window.MaqtoGraph, I18N = window.MaqtoI18n, ICONS = window.MaqtoIcons;
 const interchange = window.MaqtoInterchange;
 // names of the rich clip animations (anims.js) and their groups
@@ -3825,6 +3826,13 @@ function laneIndexAt(container, y) {
   const index = Array.from(container.children).findIndex(row => y < row.getBoundingClientRect().bottom);
   return index < 0 ? container.childElementCount : index;
 }
+function laneMidpointAt(container, y) {
+  const selector = container.id === 'heads' ? '.head' : '.row';
+  const rows = Array.from(container.children).filter(row => row.matches(selector));
+  const index = rows.findIndex(row => y < row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2);
+  return index < 0 ? rows.length : index;
+}
+const verticalDragIntent = (dx, dy) => Math.abs(dy) > 2 * Math.abs(dx) && Math.abs(dx) < 12;
 new ResizeObserver(() => requestAnimationFrame(() => {
   laneGap();
   scheduleFilmstrips();
@@ -4169,26 +4177,25 @@ $('#heads').addEventListener('pointerdown', e => {
   const h = e.target.closest('.head');
   if (!h || e.button !== 0 || e.target.closest('[data-lk]')) return;
   const id = h.dataset.track, y0 = e.clientY;
-  let moved = false;
+  let moved = false, insert = null;
   const mv = ev => {
-    if (!moved) { if (Math.abs(ev.clientY - y0) < 4) return; snapshot(); moved = true; }
-    const TS = shownTracks(), to = clamp(laneIndexAt($('#heads'), ev.clientY), 0, TS.length - 1);
-    const from = TS.findIndex(x => x.id === id);
-    if (to === from) return;
-    const tk = P.tracks.splice(P.tracks.indexOf(TS[from]), 1)[0], at = P.tracks.indexOf(TS[to]);
-    P.tracks.splice(to > from ? at + 1 : at, 0, tk);
-    renderTimeline(); needsDraw = true;
+    if (!moved) { if (Math.abs(ev.clientY - y0) < 4) return; moved = true; }
+    const TS = shownTracks(); insert = laneMidpointAt($('#heads'), ev.clientY);
+    showLaneInsert(insert, TS, $('#heads')); showLaneInsert(insert, TS, $('#rows'));
     $(`#heads .head[data-track="${id}"]`).classList.add('drag');
   };
   window.addEventListener('pointermove', mv);
-  window.addEventListener('pointerup', () => { window.removeEventListener('pointermove', mv); if (moved) { dirty = true; refresh(); } }, { once: true });
+  const finish = commit => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cancel); clearLaneInsert(); $(`#heads .head[data-track="${id}"]`)?.classList.remove('drag'); if (commit && moved && insert != null) { const TS = shownTracks(), from = TS.findIndex(x => x.id === id), tk = P.tracks.find(x => x.id === id); if (from >= 0 && tk) { const remaining = TS.filter(x => x.id !== id), to = Math.min(Math.max(0, insert - (from < insert ? 1 : 0)), remaining.length), idx = trackSpliceIndex(remaining, to, P.tracks.filter(x => x !== tk)); const reordered = P.tracks.filter(x => x !== tk); reordered.splice(idx, 0, tk); if (reordered.some((x, i) => x !== P.tracks[i])) { snapshot(); P.tracks = reordered; dirty = true; refresh(); } } } };
+  const up = () => finish(true), cancel = () => finish(false);
+  window.addEventListener('pointerup', up, { once: true });
+  window.addEventListener('pointercancel', cancel);
 });
 function compatible(it, trackId) {
   const x = P.tracks.find(q => q.id === trackId);
   if (!x) return false;
   if (isText(it)) return x.kind === 'text';
   const k = media(it).kind;
-  return k === 'audio' ? x.kind === 'audio' : k === 'image' ? x.kind === 'video' : x.kind !== 'text';
+  return k === 'audio' ? x.kind === 'audio' : k === 'image' ? x.kind === 'video' : laneKind(it) === x.kind;
 }
 const timeAt = clientX => { const sc = $('#scroll'); return (clientX - sc.getBoundingClientRect().left + sc.scrollLeft) / pps; };
 function snapPoints(exceptId) {
@@ -4337,19 +4344,28 @@ $('#rows').addEventListener('pointerdown', e => {
   select(it.id);
   if (locked) return;
   if (e.target.classList.contains('vl')) return volDrag(e, it);
-  const x0 = e.clientX, o = JSON.parse(JSON.stringify(it)), pts = snapPoints(it.id);
+  const x0 = e.clientX, y0 = e.clientY, o = JSON.parse(JSON.stringify(it)), pts = snapPoints(it.id), neighborStarts = new Map(P.items.filter(q => q !== it).map(q => [q, q.start])), undoLength = undoStack.length, redoBefore = [...redoStack];
   const sp = num(o.speed, 1), m = sourceBound(it);
   let changed = false;
   const onMove = ev => {
+    const dx = ev.clientX - x0, dy = ev.clientY - y0, verticalIntent = verticalDragIntent(dx, dy);
     const d = (ev.clientX - x0) / pps;
-    if (!changed) { if (Math.abs(ev.clientX - x0) < 3) return; snapshot(); changed = true; }
+    if (!changed) { if (mode === 'move' ? Math.hypot(dx, dy) < 3 : Math.abs(dx) < 3) return; snapshot(); changed = true; }
     scheduleFilmstrips();
     if (mode === 'move') {
-      it.start = Math.max(0, snapMove(Math.max(0, o.start + d), o.dur, pts));
+      it.start = verticalIntent ? o.start : Math.max(0, snapMove(Math.max(0, o.start + d), o.dur, pts));
       const tk = it.track;
+      const sc = $('#scroll'), box = sc.getBoundingClientRect();
+      if (sc.scrollHeight > sc.clientHeight + 1) {
+        if (ev.clientY < box.top + 28) sc.scrollTop -= 12;
+        else if (ev.clientY > box.bottom - 28) sc.scrollTop += 12;
+      }
       dropLane(it, ev.clientY, lane);
       if (magnet) settle(it, lane);
-      if (it.track === tk) { const el = $(`.clip[data-id="${it.id}"]`); if (el) { el.style.left = it.start * pps + 'px'; needsDraw = true; return; } }
+      const el = $(`.clip[data-id="${it.id}"]`);
+      if (lane.insert != null) { if (el) el.style.transform = `translateY(${ev.clientY - y0}px)`; }
+      else if (el) el.style.transform = '';
+      if (it.track === tk) { if (el) { el.style.left = it.start * pps + 'px'; el.classList.add('dragging'); needsDraw = true; if (lane.insert == null) markDropTarget(it.track); return; } }
     } else if (mode === 'l') {
       // a curved clip can only be shortened (its curve covers the source range it has)
       const min = S.hasCurve(o) ? o.start : m ? Math.max(0, o.start - num(o.in, 0) / sp) : 0;
@@ -4367,35 +4383,65 @@ $('#rows').addEventListener('pointerdown', e => {
       const el = !S.hasCurve(o) && $(`.clip[data-id="${it.id}"]`);
       if (el) { el.style.width = Math.max(4, it.dur * pps) + 'px'; needsDraw = true; return; }
     }
-    renderTimeline();
+      renderTimeline();
+      const rendered = $(`#rows .clip[data-id="${it.id}"]`);
+      if (lane.insert != null && rendered) rendered.style.transform = `translateY(${ev.clientY - y0}px)`;
+    $(`.clip[data-id="${it.id}"]`)?.classList.add('dragging');
+    markDropTarget(it.track);
     needsDraw = true;
   };
-  const lane = { nt: null, from: it.track, origin: openGrp ? Math.min(...timelineItems().filter(i => i.track === it.track).map(i => i.start)) : 0 };
+  const lane = { from: it.track, origin: openGrp ? Math.min(...timelineItems().filter(i => i.track === it.track).map(i => i.start)) : 0 };
+  const cleanDragMarks = () => { const el = $(`#rows .clip[data-id="${it.id}"]`); el?.classList.remove('dragging'); if (el) el.style.transform = ''; $('#rows').querySelectorAll('.drop-target').forEach(row => row.classList.remove('drop-target')); clearLaneInsert(); };
   const onUp = () => {
-    window.removeEventListener('pointermove', onMove);
-    if (changed) { if (lane.gap != null && magLane(it.track)) it.start = lane.gap; packLane(it.track, lane.from === it.track ? lane.origin : undefined); if (lane.from !== it.track) packLane(lane.from, lane.origin); dropLaneEnd(lane); refresh(); }
+    window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onCancel);
+    if (lane.insert != null && it.track !== 'c1') {
+      const TS = shownTracks(), current = P.tracks.find(x => x.id === it.track), shownOnLane = timelineClips().filter(i => i.track === it.track), alone = shownOnLane.length === 1 && shownOnLane[0].id === it.id;
+      const reusable = it.track !== 'c1' && alone && current && !['v1', 'c1'].includes(current.id) && !current.locked;
+      const at = trackSpliceIndex(TS, lane.insert, P.tracks);
+      if (reusable) { const from = TS.findIndex(x => x.id === current.id); P.tracks.splice(P.tracks.indexOf(current), 1); const remaining = shownTracks(), target = Math.max(0, lane.insert - (from < lane.insert ? 1 : 0)); P.tracks.splice(trackSpliceIndex(remaining, target, P.tracks), 0, current); }
+      else { const tk = { id: laneKind(it)[0] + uid(), kind: laneKind(it) }; P.tracks.splice(at, 0, tk); it.track = tk.id; }
+    }
+    cleanDragMarks();
+    if (changed) { if (lane.gap != null && magLane(it.track)) it.start = lane.gap; const newOrigin = openGrp ? Math.min(...timelineItems().filter(i => i.track === it.track).map(i => i.start)) : 0; packLane(it.track, newOrigin); if (lane.from !== it.track) packLane(lane.from, lane.origin); dropLaneEnd(lane); refresh(); }
+  };
+  const onCancel = () => {
+    window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onCancel);
+    if (changed) { it.start = o.start; it.track = o.track; for (const [q, start] of neighborStarts) q.start = start; undoStack.length = undoLength; redoStack.splice(0, redoStack.length, ...redoBefore); }
+    cleanDragMarks(); if (changed) refresh();
   };
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp, { once: true });
+  window.addEventListener('pointercancel', onCancel);
 });
-// Dragging a clip up/down: onto a free lane of its kind it goes there; over another kind, a busy
-// spot, or above the top lane it gets a new lane of its own (made once per drag, follows the pointer).
+// Dragging onto a compatible free lane moves the clip live; other vertical positions record a lane insertion for drop.
 // Captions stay on their lane, and nothing else goes onto it.
 const laneKind = it => isText(it) ? 'text' : media(it).kind === 'audio' ? 'audio' : 'video';
 function dropLane(it, clientY, lane) {
-  if (it.track === 'c1' && !lane.nt) return;
-  const TS = shownTracks(), i = laneIndexAt($('#rows'), clientY), x = TS[i], kind = laneKind(it);
-  if (x && x === lane.nt) return;
+  const TS = shownTracks(), rows = Array.from($('#rows').children).filter(r => r.matches('.row')), kind = laneKind(it);
+  // the lane under the pointer (its whole height), not the nearest midpoint: a clip held anywhere on its own lane stays there
+  const i = clientY < (rows[0]?.getBoundingClientRect().top ?? 0) ? -1 : (n => n < 0 ? TS.length : n)(rows.findIndex(r => clientY < r.getBoundingClientRect().bottom)), x = TS[i];
   const free = x && x.id !== 'c1' && !x.locked && compatible(it, x.id) && (magLane(x.id) || x.id === it.track ||
     ![...P.items, ...(!openGrp ? groupBlocks() : [])].some(q => q !== it && q.track === x.id && q.start < it.start + it.dur - 1e-6 && it.start < q.start + q.dur - 1e-6));
-  if (free) { it.track = x.id; return; }
-  if (i >= TS.length && kind !== 'audio') return; // below the last lane: only sounds get a new lane there
-  if (lane.nt) { P.tracks.splice(P.tracks.indexOf(lane.nt), 1); TS.splice(TS.indexOf(lane.nt), 1); }
-  else { lane.nt = { id: kind[0] + uid(), kind }; laneKeep.add(lane.nt.id); }
-  const before = TS[Math.max(0, i)];
-  P.tracks.splice(i >= TS.length || !before ? P.tracks.length : P.tracks.indexOf(before), 0, lane.nt);
-  it.track = lane.nt.id;
-  renderTimeline();
+  if (it.track !== 'c1' && free) {
+    lane.insert = null; clearLaneInsert(); it.track = x.id; markDropTarget(it.track); return;
+  }
+  if (it.track === 'c1' || (i >= TS.length && kind !== 'audio')) { lane.insert = null; clearLaneInsert(); return; } // below the last lane: only sounds get a new lane there
+  // over another lane: the gap above it (top half) or below it (bottom half)
+  const at = i < 0 ? 0 : i >= TS.length ? TS.length : laneMidpointAt($('#rows'), clientY);
+  lane.insert = at; markDropTarget(null); showLaneInsert(at, TS, $('#rows'));
+}
+function trackSpliceIndex(shown, index, tracks) { const before = shown[index]; if (before) return tracks.indexOf(before); const last = shown.at(-1); return last ? tracks.indexOf(last) + 1 : tracks.length; }
+function showLaneInsert(index, tracks, container) {
+  let line = container.querySelector('.lane-insert');
+  if (!line) { line = document.createElement('i'); line.className = 'lane-insert'; container.append(line); }
+  const rows = Array.from(container.children).filter(x => x.matches('.row, .head'));
+  const ref = rows[index], box = container.getBoundingClientRect(), y = ref ? ref.getBoundingClientRect().top - box.top : rows.length ? rows.at(-1).getBoundingClientRect().bottom - box.top : 0;
+  line.style.top = `${y - 1}px`;
+}
+function clearLaneInsert() { document.querySelectorAll('.lane-insert').forEach(x => x.remove()); }
+function markDropTarget(id) {
+  $('#rows').querySelectorAll('.drop-target').forEach(row => row.classList.remove('drop-target'));
+  if (id) $(`#rows .row[data-track="${id}"]`)?.classList.add('drop-target');
 }
 // Magnet on: on the main lane the other clips close up around a gap where the dragged clip will land;
 // on other lanes the clip stops against its neighbour instead of sliding over it.
@@ -4476,9 +4522,8 @@ function compoundMove(e, lead) {
 }
 // After the drag: lanes left empty by it go away (the built-in ones stay).
 function dropLaneEnd(lane) {
-  if (lane.nt) laneKeep.delete(lane.nt.id);
   const keep = new Set(['c1', 't1', 'v1', 'v2', 'a1', 'a2']);
-  P.tracks = P.tracks.filter(x => keep.has(x.id) || (x !== lane.nt && x.id !== lane.from) || P.items.some(i => i.track === x.id));
+  P.tracks = P.tracks.filter(x => keep.has(x.id) || x.id !== lane.from || P.items.some(i => i.track === x.id));
 }
 // Several clips selected: drag one and they all move together, in time and across lanes.
 function groupMove(e, lead) {
@@ -4488,7 +4533,6 @@ function groupMove(e, lead) {
   const others = [...P.items, ...(!openGrp ? groupBlocks() : [])].filter(i => !ids.has(i.id));
   const spts = [0, t, ...markerTimes(), ...others.flatMap(i => [i.start, i.start + i.dur])];
   const TS = shownTracks(), row0 = new Map(group.map(i => [i.id, TS.findIndex(x => x.id === i.track)]));
-  const centers = Array.from($('#rows').children, row => row.offsetTop + row.offsetHeight / 2);
   const leadRow = row0.get(lead.id);
   const sc = $('#scroll'), scroll0 = sc.scrollTop;
   const pinned = TS.filter(x => !laneKeep.has(x.id)).map(x => x.id); // lanes keep their rows while dragging
@@ -4505,8 +4549,9 @@ function groupMove(e, lead) {
     const start = o.get(lead.id), s = snapMove(start + (ev.clientX - x0) / pps, lead.dur, spts);
     const d = Math.max(s - start, -minStart);
     for (const i of group) i.start = o.get(i.id) + d;
-    const center = centers[leadRow] + ev.clientY - y0 + sc.scrollTop - scroll0;
-    const next = centers.findIndex((y, i) => i === centers.length - 1 || center < (y + centers[i + 1]) / 2);
+    const rows = Array.from($('#rows').children), leadRect = rows[leadRow]?.getBoundingClientRect();
+    const center = leadRect ? leadRect.top + leadRect.height / 2 + ev.clientY - y0 : ev.clientY;
+    const next = laneMidpointAt($('#rows'), center);
     const k = next - leadRow;
     if (k !== dr && fits(k)) dr = k;
     else if (!fits(dr)) dr = fits(0) ? 0 : dr;
@@ -4518,7 +4563,10 @@ function groupMove(e, lead) {
     needsDraw = true;
   };
   window.addEventListener('pointermove', mv);
-  window.addEventListener('pointerup', () => { window.removeEventListener('pointermove', mv); pinned.forEach(id => laneKeep.delete(id)); if (changed) { if (group.some(i => i.track === 'v1' || TS[row0.get(i.id)]?.id === 'v1')) pack(); refresh(); } else select(lead.id); }, { once: true }); // plain click picks just this clip
+  const finish = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', finish); pinned.forEach(id => laneKeep.delete(id)); if (changed) { if (group.some(i => i.track === 'v1' || TS[row0.get(i.id)]?.id === 'v1')) pack(); refresh(); } else select(lead.id); };
+  const up = () => finish();
+  window.addEventListener('pointerup', up, { once: true });
+  window.addEventListener('pointercancel', finish); // plain click picks just this clip
 }
 $('#rows').addEventListener('pointermove', e => {
   let bl = $('.bladeline');
