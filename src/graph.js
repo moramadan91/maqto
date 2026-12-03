@@ -190,6 +190,9 @@
         const fill = o.fills?.[it.id], visual = !fill && visuals?.[it.id], ai = !!(o.rife && o.rife[it.id]);
         // RIFE's PNG frames are already tone-mapped. Its RGB-to-YUV encode uses the default BT.601 matrix.
         const color = fill || visual ? '' : ai ? (m.hdr ? 'zscale=min=170m:m=709' : '') : toneMap(m);
+        const TI = S.transIn(p, it0), TO = S.transOut(p, it0), d3 = v => (+v).toFixed(4);
+        const TIB = TI && !S.GLT.includes(TI.id) ? TI : null, TOB = TO && !S.GLT.includes(TO.id) ? TO : null;
+        const hp = TIB ? TIB.d / 2 : 0; // head hold: the incoming clip's first frame, shown over [cut - d/2, cut)
         const ch = visual?.animatedStill ? ['setpts=PTS-STARTPTS', `fps=${fps}`, `trim=duration=${it.dur.toFixed(8)}`]
           : timeChain(it, fps, ai || !!fill || !!visual?.depth || !!visual?.wholeSource);
         const isFilledVideo = fill && m.kind === 'video';
@@ -197,8 +200,11 @@
           ch.splice(-1, 1, `fps=${fps}:round=up`, `trim=duration=${it.dur.toFixed(8)}`);
           ch.unshift("setpts='max(0,PTS-STARTPTS-1)'");
         }
-        const TI = S.transIn(p, it0), TO = S.transOut(p, it0), d3 = v => (+v).toFixed(4);
-        if (TO && !S.GLT.includes(TO.id)) ch.push(`tpad=stop_mode=clone:stop_duration=${f3(TO.d)}`); // hold the last frame under the next clip's transition
+        // centred on the cut: the outgoing side holds its last frame for d/2, the incoming side its
+        // first frame for d/2 (its overlay starts d/2 early, below). Stream time t = 0 is the window
+        // start, so window-relative expressions keep their form; content-anchored ones shift by hp.
+        if (TOB) ch.push(`tpad=stop_mode=clone:stop_duration=${f3(TOB.d / 2)}`);
+        if (TIB) ch.push(`tpad=start_mode=clone:start_duration=${f3(hp)}`);
         const factor = visual?.w / m.w || 1;
         const sourceSize = `${m.w * factor}:${m.h * factor}`;
         let vin = `${k}:v`;
@@ -214,8 +220,9 @@
             const duration = f3(sourceLen + 1 / object.fps);
             args.push('-ss', seek.toFixed(6), '-t', duration, '-i', object.path);
             const pad = `tpad=start_mode=clone:start_duration=${f3(head)}:stop_mode=clone:stop_duration=${duration}`;
-            const tail = TO && !S.GLT.includes(TO.id) ? [`tpad=stop_mode=clone:stop_duration=${f3(TO.d)}`] : [];
-            const mtTime = [...timeChain({ ...it, smooth: false }, fps, false), ...tail];
+            const tail = TOB ? [`tpad=stop_mode=clone:stop_duration=${f3(TOB.d / 2)}`] : [];
+            const mHead = TIB ? [`tpad=start_mode=clone:start_duration=${f3(hp)}`] : [];
+            const mtTime = [...timeChain({ ...it, smooth: false }, fps, false), ...mHead, ...tail];
             fc.push(`[${k}:v]${colorChain}${ch.join(',')},scale=${sourceSize},format=gbrap[ob${j}]`,
               `[${mi}:v]${pad},trim=duration=${f3(sourceLen)},${mtTime.join(',')},scale=${sourceSize}:in_range=limited:out_range=full,format=gray[om${j}]`);
             if (object.mode === 'pixel' || object.mode === 'pop') {
@@ -234,7 +241,8 @@
             const mi = n++;
             args.push('-ss', f3(num(it.in, 0)), '-t', f3(S.srcLen(it)), '-i', mt);
             const bgTime = fill ? timeChain(it, fps, false) : ch;
-            if (fill && TO && !S.GLT.includes(TO.id)) bgTime.push(`tpad=stop_mode=clone:stop_duration=${f3(TO.d)}`);
+            if (fill && TOB) bgTime.push(`tpad=stop_mode=clone:stop_duration=${f3(TOB.d / 2)}`);
+            if (fill && TIB) bgTime.push(`tpad=start_mode=clone:start_duration=${f3(hp)}`);
             fc.push(`[${mi}:v]${bgTime.join(',')},scale=${sourceSize},format=gray[bgm${j}]`);
             if (object) vin = multiplyAlpha(vin, `bgm${j}`, `bgo${j}`);
             else {
@@ -268,7 +276,7 @@
           ch.length = 0; ch.push('null');
         }
         ch.push('format=yuva420p');
-        if (TI) { // the incoming side, in clip time
+        if (TI) { // the incoming side: with a head hold, stream t = 0 is the window start, so window-relative forms stay
           const d = TI.d, c = S.TR_DIP[TI.id];
           if (TI.id === 'fade') ch.push(`fade=t=in:st=0:d=${d3(d)}:alpha=1`);
           else if (S.TR_MOVE[TI.id]) ch.push(`fade=t=in:st=${d3(d / 2)}:d=${d3(1 / fps)}:alpha=1`); // new clip takes over at the middle
@@ -276,9 +284,9 @@
           else if (S.GLT.includes(TI.id)) ch.push(`fade=t=in:st=${d3(Math.max(0, d / 2 - 1 / fps))}:d=${d3(0.999 / fps)}:alpha=1`); // the rendered frames (centred on the cut) cover it until then
           else if (S.TR_GEQ[TI.id]) ch.push(`geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='alpha(X,Y)*(${S.TR_GEQ[TI.id].replace(/P/g, S.easeExpr(`clip(T/${d3(d)},0,1)`))})':enable='lt(t,${d3(d)})'`);
         }
-        { // zoom / spin / colour split on either side of a cut-in-the-middle transition
-          const MA = TO && S.TR_MOVE[TO.id] && S.TR_MOVE[TO.id].a, MB = TI && S.TR_MOVE[TI.id] && S.TR_MOVE[TI.id].b;
-          const sides = [MB && [MB, `clip((t-${d3(TI.d / 2)})/${d3(TI.d / 2)},0,1)`, `lt(t,${d3(TI.d)})`], MA && [MA, `clip((t-${d3(it.dur)})/${d3(TO.d / 2)},0,1)`, `gte(t,${d3(it.dur)})`]].filter(Boolean);
+        { // zoom / spin / colour split on either half of a centred transition (t = 0 is the window start)
+          const MA = TOB && S.TR_MOVE[TOB.id] && S.TR_MOVE[TOB.id].a, MB = TIB && S.TR_MOVE[TIB.id] && S.TR_MOVE[TIB.id].b;
+          const sides = [MB && [MB, `clip((t-${d3(TIB.d / 2)})/${d3(TIB.d / 2)},0,1)`, `lt(t,${d3(TIB.d)})`], MA && [MA, `clip((t-${d3(it.dur + hp - TOB.d / 2)})/${d3(TOB.d / 2)},0,1)`, `gte(t,${d3(it.dur + hp - TOB.d / 2)})`]].filter(Boolean);
           const part = (k, def, op) => sides.filter(([M]) => M[k] != null).map(([M, u, on]) => `if(${on},${S.trSub(M[k], u)},${def})`).join(op);
           const Z = part('z', 1, '*'), R = part('r', 0, '+');
           if (Z) ch.push(`scale=w='max(2,trunc(iw*(${Z})/2)*2)':h='max(2,trunc(ih*(${Z})/2)*2)':eval=frame`); // rotate (below) or crop brings it back to the box
@@ -287,18 +295,18 @@
           const G = sides.filter(([M]) => M.rgb).map(([, , on]) => on).join('+');
           if (G) { const px = Math.max(2, Math.round(L.cw * 0.012)); ch.push('format=gbrap', `rgbashift=rh=-${px}:bh=${px}:enable='${G}'`, 'format=yuva420p'); }
         }
-        if (TO && S.TR_DIP[TO.id]) ch.push(`fade=t=out:st=${f3(it.dur)}:d=${d3(TO.d / 2)}:color=${S.TR_DIP[TO.id].replace('#', '0x')}`);
+        if (TOB && S.TR_DIP[TOB.id]) ch.push(`fade=t=out:st=${f3(it.dur + hp - TOB.d / 2)}:d=${d3(TOB.d / 2)}:color=${S.TR_DIP[TOB.id].replace('#', '0x')}`);
         let ox = L.ox, oy = L.oy;
         const rot = num(it.rotate, 0) * Math.PI / 180;
         // keyframed: rotate on a fixed square canvas first, then shrink per frame (rotate can't take changing sizes)
         let bw = L.cw, bh = L.ch;
         if (dyn && (has('rotate') || rot)) {
           bw = bh = even(Math.hypot(L.cw, L.ch));
-          ch.push(`rotate=a='${has('rotate') ? `(${ex('rotate', 0, 't', 0)})*PI/180` : rot.toFixed(6)}':ow=${bw}:oh=${bh}:c=black@0`);
+          ch.push(`rotate=a='${has('rotate') ? `(${ex('rotate', hp, 't', 0)})*PI/180` : rot.toFixed(6)}':ow=${bw}:oh=${bh}:c=black@0`);
         }
-        if (has('opacity')) ch.push(`geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='alpha(X,Y)*clip(${S.pwExpr(kf.opacity, 0, sm, 'T')},0,1)'`);
+        if (has('opacity')) ch.push(`geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='alpha(X,Y)*clip(${S.pwExpr(kf.opacity, hp, sm, 'T')},0,1)'`);
         if (has('scale') && (LP?.e.s || kf.scale.some(q => q[1] !== smax))) {
-          const sc = ex('scale', 0, 't', 1);
+          const sc = ex('scale', hp, 't', 1);
           ch.push(`scale=w='max(2,trunc(${bw}*(${sc})/${smax}/2)*2)':h='max(2,trunc(${bh}*(${sc})/${smax}/2)*2)':eval=frame`);
           // pad back to a fixed size every frame: overlay keeps stale pixels when its input size changes
           ch.push(`pad=w=${bw}:h=${bh}:x='(ow-iw)/2':y='(oh-ih)/2':color=black@0:eval=frame`);
@@ -312,10 +320,10 @@
         if (!has('opacity') && opacity < 1) ch.push(`colorchannelmixer=aa=${opacity.toFixed(3)}`);
         const fi = num(it.fadeIn, 0), fo = num(it.fadeOut, 0);
         if (fi > 0) ch.push(`fade=t=in:st=0:d=${f3(fi)}:alpha=1`);
-        if (fo > 0) ch.push(`fade=t=out:st=${f3(it.dur - fo)}:d=${f3(fo)}:alpha=1`);
+        if (fo > 0) ch.push(`fade=t=out:st=${f3(it.dur + hp - fo)}:d=${f3(fo)}:alpha=1`);
         const rs = S.richSegs(it0); // rich animation stretches come as rendered frames: hide the clip under them
-        if (rs.length) ch.push(`colorchannelmixer=aa=0:enable='${rs.map(sg => `between(t,${f3(sg[0])},${f3(sg[0] + S.segFrames(sg, fps) / fps - 0.001)})`).join('+')}'`);
-        ch.push(`setpts=PTS+${f3(it.start)}/TB`);
+        if (rs.length) ch.push(`colorchannelmixer=aa=0:enable='${rs.map(sg => `between(t,${f3(sg[0] + hp)},${f3(sg[0] + hp + S.segFrames(sg, fps) / fps - 0.001)})`).join('+')}'`);
+        ch.push(`setpts=PTS+${f3(it.start - hp)}/TB`);
         fc.push(`[${mk ? `ma${j}` : vin}]${ch.join(',')}[v${j}]`);
         let tx = it.trk ? `'${ox}+${S.trkExpr(it, W, 0)}'` : ox, ty = it.trk ? `'${oy}+${S.trkExpr(it, H, 1)}'` : oy;
         if (dyn) { // centre-based so size changes (scale/rotate canvas) stay anchored
@@ -327,11 +335,11 @@
         const slide = (s0, d, sign, of) => { const [dx, dy] = S.TR_SLIDE[of], e = S.easeExpr(`clip((t-${d3(s0)})/${d3(d)},0,1)`), f = sign > 0 ? `(1-${e})` : e;
           if (dx) tx = term(tx, `${dx * sign > 0 ? '+' : '-'}W*${f}`);
           if (dy) ty = term(ty, `${dy * sign > 0 ? '+' : '-'}H*${f}`); };
-        if (TI && S.TR_SLIDE[TI.id]) slide(it.start, TI.d, 1, TI.id);
-        if (TO && S.TR_SLIDE[TO.id]) slide(it.start + it.dur, TO.d, -1, TO.id);
+        if (TIB && S.TR_SLIDE[TIB.id]) slide(it.start - TIB.d / 2, TIB.d, 1, TIB.id);
+        if (TOB && S.TR_SLIDE[TOB.id]) slide(it.start + it.dur - TOB.d / 2, TOB.d, -1, TOB.id);
         const shift = (M, s0, h) => { if (M && M.x != null) tx = term(tx, `+W*if(between(t,${d3(s0)},${d3(s0 + h)}),${S.trSub(M.x, `clip((t-${d3(s0)})/${d3(h)},0,1)`)},0)`); };
-        if (TI && S.TR_MOVE[TI.id]) shift(S.TR_MOVE[TI.id].b, it.start + TI.d / 2, TI.d / 2);
-        if (TO && S.TR_MOVE[TO.id]) shift(S.TR_MOVE[TO.id].a, it.start + it.dur, TO.d / 2);
+        if (TIB && S.TR_MOVE[TIB.id]) shift(S.TR_MOVE[TIB.id].b, it.start, TIB.d / 2);
+        if (TOB && S.TR_MOVE[TOB.id]) shift(S.TR_MOVE[TOB.id].a, it.start + it.dur - TOB.d / 2, TOB.d / 2);
         const BM = it.blend && S.BLEND_FF[it.blend];
         if (BM) { // blend mode: place the layer on a clear frame, blend it with everything below, keep only where the layer is
           const [bx, lg] = BM[1] ? [`lg${j}`, `bx${j}`] : [`bx${j}`, `lg${j}`];

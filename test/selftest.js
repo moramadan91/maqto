@@ -10,9 +10,46 @@ const S = require('../src/shared');
 const interchange = require('../src/interchange');
 const WN = require('../src/whatsnew');
 const { TEXT_STYLES, TEXT_STYLE_FAMILIES, textDefaults } = require('../src/textstyles');
+const MaqtoTextAnims = require('../src/textanims');
 const vm = require('node:vm');
 const { buildArgs, concatText, chapterMetadata, atempo, loudnormFilter, LOUDNESS_TARGETS, ENCODERS } = require('../src/graph');
 const writeConcat = (d, list, fps) => { const f = path.join(d, 'text.ffconcat'); fs.writeFileSync(f, concatText(list, fps)); return f; };
+
+// Exercise the editor's actual pure textState implementation without starting its DOM UI.
+{
+  const source = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8');
+  const start = source.indexOf('function textState(it, lt) {'), end = source.indexOf('\n}\n\n// pr:', start) + 2;
+  const textState = vm.runInNewContext(`(${source.slice(start, end)})`, {
+    window: { MaqtoTextAnims }, MaqtoTextAnims, clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    num: (v, d) => Number.isFinite(+v) ? +v : d, EASE: S.EASE, Math,
+  });
+  const base = { text: 'one two three', dur: 3, inDur: 0.5, outDur: 0.4, style: { size: 48 }, anim: 'none', out: 'none' };
+  const rest = textState(base, 0.5);
+  for (const id of ['xSlideUpFar', 'xZoomIn', 'xWordPop']) {
+    const actual = textState({ ...base, anim: id }, 0.5);
+    for (const k of ['alpha', 'dx', 'dy', 'sc', 'sx', 'sy', 'rot', 'wipe', 'wipeOut']) assert(Math.abs(actual[k] - rest[k]) < 1e-9, `${id} IN rest ${k}`);
+  }
+  const outRest = textState(base, 2.6);
+  for (const id of ['xExitUp', 'xShrinkToDot', 'xWordSlideOutLeft']) {
+    const actual = textState({ ...base, out: id }, 2.6);
+    for (const k of ['alpha', 'dx', 'dy', 'sc', 'sx', 'sy', 'rot', 'wipe', 'wipeOut']) assert(Math.abs(actual[k] - outRest[k]) < 1e-9, `${id} OUT rest ${k}`);
+  }
+  const helperStart = source.indexOf('const freshCaptionStyle = () =>');
+  const helperEnd = source.indexOf(';', helperStart) + 1;
+  const freshCaptionStyle = vm.runInNewContext(`(${source.slice(helperStart, helperEnd).replace(/^const freshCaptionStyle = /, '').replace(/;$/, '')})`, { textDefaults });
+  const fresh = freshCaptionStyle();
+  assert.strictEqual(fresh.color, '#ffffff'); assert.strictEqual(fresh.strokeW, 0); assert.strictEqual(fresh.strokes.length, 0);
+  assert.strictEqual(fresh.shadowOn, false); assert.strictEqual(fresh.shadows.length, 0); assert.strictEqual(fresh.hl, '#ffffff'); assert.strictEqual(fresh.hlBg, null);
+}
+
+{
+  const left = S.textEdgeDrag('left', -10, 0, 0, 100, 40);
+  assert.deepStrictEqual(left, { w: 110, h: 40, dx: -5, dy: 0 });
+  const right = S.textEdgeDrag('right', 0, 10, 90, 100, 40);
+  assert(Math.abs(right.w - 110) < 1e-9 && Math.abs(right.dx) < 1e-9 && Math.abs(right.dy - 5) < 1e-9);
+  const top = S.textEdgeDrag('top', 0, -10, 0, 100, 40);
+  assert.deepStrictEqual(top, { w: 100, h: 50, dx: 0, dy: -5 });
+}
 
 {
   assert.strictEqual(S.audioFxFilter(), '');
@@ -1389,17 +1426,17 @@ assert.ok(late[0] > late[1] + 40 && late[0] > late[2] + 40, 'late: half-opaque r
   assert.strictEqual(S.transIn(tp, tp.items[1]), null, 'no transition set');
   const red = c => c[0] > 150 && c[2] < 90, blu = c => c[2] > 150 && c[0] < 90, out = path.join(dir, 'tr.mp4');
   const at = (time, x, y) => [...execFileSync(ffmpeg, ['-v', 'error', '-ss', String(time), '-i', out, '-frames:v', '1', '-vf', `crop=2:2:${x}:${y}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']).subarray(0, 3)];
-  const want = { fade: () => { const c = at(2.5, 100, 100); return c[0] > 60 && c[2] > 60; }, black: () => Math.max(...at(2.47, 100, 100)) < 60, white: () => Math.min(...at(2.47, 100, 100)) > 190,
-    slideL: () => blu(at(2.5, 160, 100)) && red(at(2.5, 30, 100)), slideU: () => blu(at(2.5, 100, 160)) && red(at(2.5, 100, 30)),
-    wipeL: () => blu(at(2.5, 170, 100)) && red(at(2.5, 30, 100)), wipeR: () => blu(at(2.5, 30, 100)) && red(at(2.5, 170, 100)),
-    zoomIn: () => red(at(2.25, 100, 100)) && blu(at(2.75, 100, 100)), spin: () => red(at(2.25, 100, 100)) && blu(at(2.75, 100, 100)),
-    circle: () => blu(at(2.5, 100, 100)) && red(at(2.5, 2, 2)), split: () => blu(at(2.5, 100, 100)) && red(at(2.5, 4, 100)) };
+  const want = { fade: () => { const c = at(2, 100, 100); return c[0] > 60 && c[2] > 60; }, black: () => Math.max(...at(2, 100, 100)) < 60, white: () => Math.min(...at(2, 100, 100)) > 190,
+    slideL: () => blu(at(2, 160, 100)) && red(at(2, 30, 100)), slideU: () => blu(at(2, 100, 160)) && red(at(2, 100, 30)),
+    wipeL: () => blu(at(2, 170, 100)) && red(at(2, 30, 100)), wipeR: () => blu(at(2, 30, 100)) && red(at(2, 170, 100)),
+    zoomIn: () => red(at(1.75, 100, 100)) && blu(at(2.25, 100, 100)), spin: () => red(at(1.75, 100, 100)) && blu(at(2.25, 100, 100)),
+    circle: () => blu(at(2, 100, 100)) && red(at(2, 2, 2)), split: () => blu(at(2, 100, 100)) && red(at(2, 4, 100)) };
   for (const id of S.TRANS) {
     tp.items[1].trans = { id, dur: 1 };
     const T = S.transIn(tp, tp.items[1]);
     assert.ok(T && T.prev === tp.items[0] && S.transOut(tp, tp.items[0]).next === tp.items[1], 'pairing ' + id);
     run(ffmpeg, buildArgs(tp, { out }).args);
-    assert.ok(red(at(1.5, 100, 100)) && blu(at(3.5, 100, 100)), 'before/after ' + id);
+    assert.ok(red(at(1.2, 100, 100)) && blu(at(3.5, 100, 100)), 'before/after ' + id); // centered window is [1.5, 2.5]
     if (want[id]) assert.ok(want[id](), 'mid ' + id + ' ' + at(2.5, 100, 100));
   }
   // shader transition: the app's rendered frames (here plain green) sit over the cut, B stays hidden under them
@@ -1415,6 +1452,38 @@ assert.ok(late[0] > late[1] + 40 && late[0] > late[2] + 40, 'late: half-opaque r
     const g = at(2.2, 100, 100);
     assert.ok(g[1] > 90 && g[0] < 60 && g[2] < 60, 'shader transition frames on top ' + g);
     assert.ok(red(at(1.2, 100, 100)) && blu(at(2.8, 100, 100)), 'shader transition before/after');
+  }
+  // centred basic transitions: window [cut - d/2, cut + d/2), q replaces the old qi/qo
+  {
+    assert.deepStrictEqual(S.transWindow(2, 1, 1.5), { on: true, q: 0 });
+    assert.deepStrictEqual(S.transWindow(2, 1, 2), { on: true, q: 0.5 });
+    assert.deepStrictEqual(S.transWindow(2, 1, 2.5), { on: false, q: 1 });
+    assert.deepStrictEqual(S.transWindow(2, 1, 1.4), { on: false, q: 0 });
+    assert.ok(Math.abs(S.transWindow(2, 0.5, 1.9).q - 0.3) < 1e-9);
+    assert.ok(S.transWindow(2, 1, 2).on && !S.transWindow(2, 1, 1.49).on);
+  }
+  // duration max: min(2, A.dur, B.dur)
+  {
+    const sp = { ...tp, items: [{ id: 'A', track: 'v1', media: 'r', start: 0, dur: 0.3 },
+      { id: 'B', track: 'v1', media: 'b', start: 0.3, dur: 2, trans: { id: 'fade', dur: 2 } }] };
+    assert.strictEqual(S.transIn(sp, sp.items[1]).d, 0.3);
+  }
+  // export plan for a centred basic fade: B holds its first frame for d/2 before the cut (its
+  // overlay starts d/2 early), A holds its last frame for d/2 after, audio stays cut at the cut
+  {
+    const fp = { ...tp, items: [{ id: 'A', track: 'v1', media: 'r', start: 0, dur: 2 },
+      { id: 'B', track: 'v1', media: 'b', start: 2, dur: 2, trans: { id: 'fade', dur: 1 } }] };
+    const g = buildArgs(fp, { out }).args.join('\n');
+    assert.ok(g.includes('tpad=start_mode=clone:start_duration=0.500'), 'head hold d/2');
+    assert.ok(g.includes('tpad=stop_mode=clone:stop_duration=0.500'), 'tail hold d/2');
+    assert.ok(g.includes('setpts=PTS+1.500/TB'), 'B overlay starts d/2 early');
+    assert.ok(g.includes('fade=t=in:st=0:d=1.0000:alpha=1'), 'fade over the centred window');
+    const ap = { w: 200, h: 200, fps: 30, tracks: [{ id: 'v1', kind: 'video' }],
+      media: { r: { kind: 'video', path: 'r.mp4', w: 400, h: 400, hasAudio: true }, b: { kind: 'video', path: 'b.mp4', w: 400, h: 400, hasAudio: true } },
+      items: [{ id: 'A', track: 'v1', media: 'r', start: 0, dur: 2 }, { id: 'B', track: 'v1', media: 'b', start: 2, dur: 2, trans: { id: 'fade', dur: 1 } }] };
+    const ag = buildArgs(ap, { out }).args.join('\n');
+    assert.ok(ag.includes('adelay=0:all=1') && ag.includes('adelay=2000:all=1'), 'audio stays cut at the cut');
+    assert.ok(!ag.includes('afade'), 'no transition fade in audio');
   }
   // clip effects: every one renders; a few checked by colour on the red clip
   delete tp.items[1].trans;

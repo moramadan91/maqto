@@ -2,6 +2,17 @@
 (function (root) {
   const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  // Resize one edge in the item's rotated local axes; the opposite edge stays fixed.
+  const textEdgeDrag = (edge, dx, dy, rot, w, h, min = 1) => {
+    const a = rot * Math.PI / 180, u = dx * Math.cos(a) + dy * Math.sin(a), v = -dx * Math.sin(a) + dy * Math.cos(a);
+    const clean = x => Math.abs(x) < 1e-10 ? 0 : x;
+    if (edge === 'left' || edge === 'right') {
+      const sign = edge === 'right' ? 1 : -1, nw = Math.max(min, w + sign * u);
+      return { w: nw, h, dx: clean(sign * (nw - w) * Math.cos(a) / 2), dy: clean(sign * (nw - w) * Math.sin(a) / 2) };
+    }
+    const sign = edge === 'bottom' ? 1 : -1, nh = Math.max(min, h + sign * v);
+    return { w, h: nh, dx: clean(-sign * (nh - h) * Math.sin(a) / 2), dy: clean(sign * (nh - h) * Math.cos(a) / 2) };
+  };
 
   const stabSettings = stab => ({
     on: stab?.on === true,
@@ -1753,7 +1764,13 @@
     if (!T || !(TRANS.includes(T.id) || GLT.includes(T.id)) || !visualClip(p, it)) return null;
     const tol = 0.5 / (p.fps || 30);
     const prev = p.items.find(i => i.id !== it.id && i.track === it.track && visualClip(p, i) && Math.abs(i.start + i.dur - it.start) < tol);
-    return prev ? { id: T.id, d: clamp(num(T.dur, 0.5), 0.1, Math.min(2, it.dur)), dir: num(T.dir, 0) & 3, ease: T.ease || 'lin', prev } : null;
+    return prev ? { id: T.id, d: clamp(num(T.dur, 0.5), 0.1, Math.min(2, it.dur, prev.dur)), dir: num(T.dir, 0) & 3, ease: T.ease || 'lin', prev } : null;
+  }
+  // Centred transition window: [cut - d/2, cut + d/2), progress q 0..1 (clamped outside).
+  // Basic transitions use it in the preview and the export; shader transitions already did.
+  function transWindow(cut, d, time) {
+    const h = d / 2;
+    return { on: time >= cut - h && time < cut + h, q: clamp((time - (cut - h)) / d, 0, 1) };
   }
   function transOut(p, it) {
     for (const b of p.items) if (b !== it && b.track === it.track && b.trans) { const r = transIn(p, b); if (r && r.prev === it) return { ...r, next: b }; }
@@ -2367,7 +2384,7 @@
       meta.bitrate > 50_000_000);
   }
 
-  const api = { rgb2hsl, curveLut, curvesFilter, qualWeight, rgb2lab, lab2rgb, labStats, reinhardGainOffset, multicamTime, cutIndex, recordCut, switchSegment, cutsToSegments, multicamAngle, multicamClips, expandMulticam, needsProxy, FX, FX_CAT, FXG, FXG0, fxgGLSL, fxOf, fxVals, fxChain, TR_MOVE, trSub, trVal, BLEND_FF, TRANS, GLT, TR_SLIDE, TR_DIP, TR_GEQ, ease3, easeExpr, transClip, transIn, transOut, hasKey, keyUV, MASKS, MASK_DEF, hasMask, drawMask, num, clamp, CURVES, curveSpeed, curveDur, uAtF, fAtU, hasCurve, srcLen, srcAt, filmstripTiles, filmstripSourceTime, filmstripFrameIndex, filmstripSampleStep, ltAt, rateAt, subCurve, EASE, VA_IN, VA_OUT, VA_LOOP, RICH, vaFx, richSegs, segFrames, hasVa, vaDelta, withVa, bakeVa, PRESETS, grade, HSL_BANDS, LOOKS, LUT_N, hasColor, colorFn, curveFn, parseCube, sampleLut, bakeLut, cubeText, colorKey, srcCrop, logoBox, layout, fadeAlpha, audioFade, voiceSettings, fxKey, projectDur, markerTitle, normalizeMarkers, youtubeChapters, groupSpan, SOCIAL_EXPORT_PRESETS, exportPresetSettings, upscaleEstimate, upscale4k, snapshotExport, scaleProject, parseWhisper, groupWords, trkAt, trkExpr, pwExpr, VIS_KF, KF, kfVal, volumeAt, DUCK_DEFAULTS, duckGainKeys, writeDuckKeys, speechTimelineRegions, hasKf, animAt, shiftTimes };
+  const api = { rgb2hsl, curveLut, curvesFilter, qualWeight, rgb2lab, lab2rgb, labStats, reinhardGainOffset, multicamTime, cutIndex, recordCut, switchSegment, cutsToSegments, multicamAngle, multicamClips, expandMulticam, needsProxy, FX, FX_CAT, FXG, FXG0, fxgGLSL, fxOf, fxVals, fxChain, TR_MOVE, trSub, trVal, BLEND_FF, TRANS, GLT, TR_SLIDE, TR_DIP, TR_GEQ, ease3, easeExpr, transClip, transIn, transOut, transWindow, hasKey, keyUV, MASKS, MASK_DEF, hasMask, drawMask, num, clamp, CURVES, curveSpeed, curveDur, uAtF, fAtU, hasCurve, srcLen, srcAt, filmstripTiles, filmstripSourceTime, filmstripFrameIndex, filmstripSampleStep, ltAt, rateAt, subCurve, EASE, VA_IN, VA_OUT, VA_LOOP, RICH, vaFx, richSegs, segFrames, hasVa, vaDelta, withVa, bakeVa, PRESETS, grade, HSL_BANDS, LOOKS, LUT_N, hasColor, colorFn, curveFn, parseCube, sampleLut, bakeLut, cubeText, colorKey, srcCrop, logoBox, layout, fadeAlpha, audioFade, voiceSettings, fxKey, projectDur, markerTitle, normalizeMarkers, youtubeChapters, groupSpan, SOCIAL_EXPORT_PRESETS, exportPresetSettings, upscaleEstimate, upscale4k, snapshotExport, scaleProject, parseWhisper, groupWords, trkAt, trkExpr, pwExpr, VIS_KF, KF, kfVal, volumeAt, DUCK_DEFAULTS, duckGainKeys, writeDuckKeys, speechTimelineRegions, hasKf, animAt, shiftTimes };
   const KEY_CODES = {
     Space: 'Space', Backspace: 'Delete', Delete: 'Delete', Escape: 'Escape', Home: 'Home', End: 'End',
     ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown',
@@ -2700,7 +2717,7 @@
         extra: { scale, x: Math.round((pw - f.w * k) / 2 - m), y: Math.round((ph - f.h * k) / 2 - m) } };
     });
   }
-  Object.assign(api, { clipSourceTime, clipTimelineTime, scrubGrain, AUDIO_FX_RANGES, audioFxSettings, audioFxParams, audioFxFilter,
+  Object.assign(api, { clipSourceTime, clipTimelineTime, scrubGrain, textEdgeDrag, AUDIO_FX_RANGES, audioFxSettings, audioFxParams, audioFxFilter,
     stabSettings, stabKey, recordPlacement, baseName, collectPlan, collectRewrite, resolveRelative, relinkMatches });
   Object.assign(api, { buildShortProject, transcriptSentences, highlightCandidates, heuristicScore, pickHighlights, extractJson, parseHighlightRatings, highlightPrompt, transcriptWords, captionCues });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

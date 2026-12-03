@@ -1652,6 +1652,34 @@ function tailFrame(it) {
   }).catch(() => {});
   return null;
 }
+// Head hold: the incoming clip's first frame, shown over [cut - d/2, cut) of a basic transition
+// (the video element itself is still warming up on its in-point, as with tailFrame above).
+const heads = new Map();
+function headFrame(it) {
+  const original = media(it), visual = preparedVisual(it, original), m = visual || original;
+  const px = !visual && mediaProxy(m);
+  const id = it.id + (px ? '|proxy' : '');
+  const at = (visual?.depth ? depthLastFrame(visual) : (visual && !visual.wholeSource ? 0 : num(it.in, 0))) + S.srcAt(it, 0);
+  const key = JSON.stringify([px || m.path, m.sourceKey, at]);
+  if (heads.size > 32) for (const k of heads.keys()) if (!item(k.split('|')[0])) heads.delete(k); // drop removed clips
+  let c = heads.get(id);
+  if (c && c._key === key) return c._ok ? c : null;
+  if (!c) heads.set(id, c = document.createElement('canvas'));
+  Object.assign(c, { _key: key, _ok: false });
+  readVideoFrame(m, at, px || m.path).then(v => {
+    try {
+      if (c._key === key) {
+        const s = Math.min(1, 1280 / Math.max(m.w, m.h));
+        c.width = Math.round(m.w * s); c.height = Math.round(m.h * s);
+        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        c._ok = true; needsDraw = true;
+      }
+    } finally {
+      releaseVideoFrame(v);
+    }
+  }).catch(() => {});
+  return null;
+}
 // Fill layers (solid colour or gradient), drawn at frame size. Points are 0..1 of the layer box.
 const FILL_DEF = { type: 'linear', c1: '#000000', a1: 0, c2: '#000000', a2: 0.85, x1: 0.5, y1: 0.35, x2: 0.5, y2: 1, mid: 0.5 };
 const fills = new Map();
@@ -2546,18 +2574,23 @@ function drawItem(ctx, it, time, ov, srcOv, flat, noFx, project = P) {
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = BLENDS[it.blend]; ctx.drawImage(blendLayer, 0, 0); ctx.restore();
       return;
     }
-    const end = it.start + it.dur, TO = !pv && time >= end && S.transOut(project, it), tail = !!TO && time < end + (S.GLT.includes(TO.id) ? TO.d / 2 : TO.d);
+    const end = it.start + it.dur, TO = !pv && S.transOut(project, it), tail = !!TO && time >= end && time < end + TO.d / 2;
+    const TI0 = !pv && S.transIn(project, it), IB = TI0 && !S.GLT.includes(TI0.id) ? TI0 : null;
+    const head = !!IB && time >= it.start - IB.d / 2 && time < it.start; // incoming side of a basic transition: hold the first frame
     const live = project === P || project === playbackProject;
-    if (!(pv || tail || active(it, time))) return;
+    if (!(pv || tail || head || active(it, time))) return;
     if (m.adj) { drawAdj(ctx, it, pv ? ov.lt : time - it.start); return; }
     const visual = live && (depthPicker?.item === it ? stabVisual(it, m) || upscaleVisual(it, m) : preparedVisual(it, m, project));
-    if (live && TO === false && (visual || m).kind === 'video' && end - time < 2 && S.transOut(project, it)) tailFrame(it); // fetch ahead
+    if (live && !pv && (visual || m).kind === 'video') {
+      if (TO && !S.GLT.includes(TO.id) && time < end && end - time < 2) tailFrame(it); // fetch ahead
+      if (head || (IB && time < it.start && it.start - time < 2)) headFrame(it);
+    }
     let src = srcOv || (m.fill ? fillCanvas(it, project.w, project.h) : (visual || m).kind === 'image' ? imgFor(visual || m)
-      : live ? (tail ? tailSrc(it) : elFor(it, visual)) : null);
-    if (!srcOv && visual?.kind === 'video' && !tail && (src.readyState < 2 || src._restoreTime)) {
+      : live ? (tail ? tailSrc(it) : head ? (headFrame(it) || elFor(it, visual)) : elFor(it, visual)) : null);
+    if (!srcOv && visual?.kind === 'video' && !tail && src.tagName !== 'CANVAS' && (src.readyState < 2 || src._restoreTime)) {
       src = m.kind === 'image' ? imgFor(m) : elFor(it);
     }
-    const fillLt = pv ? ov.lt : tail ? it.dur : time - it.start;
+    const fillLt = pv ? ov.lt : tail ? it.dur : head ? 0 : time - it.start;
     if (live && !visual?.wholeSource && !objectEdit(it) && objectMode(it) === 'fill') {
       const cache = fillState(it, m)?.cache;
       if (cache) src = fillPreview(it, cache, fillLt) || src;
@@ -2573,23 +2606,27 @@ function drawItem(ctx, it, time, ov, srcOv, flat, noFx, project = P) {
       if (c.width !== m.w || c.height !== m.h) { c.width = m.w; c.height = m.h; }
       c.getContext('2d').drawImage(src, 0, 0, m.w, m.h);
     }
-    const lt = pv ? ov.lt : tail ? it.dur : time - it.start;
+    const lt = pv ? ov.lt : tail ? it.dur : head ? 0 : time - it.start;
     if (m.fill) { m.w = project.w; m.h = project.h; }
     const a = S.withVa(S.animAt(it, lt), lt, project.w, project.h), L = S.layout(a, m, project.w, project.h), C = S.srcCrop(it, m);
     const [kx, ky] = sampleScale(src, m), u = C.w / L.sw, v = C.h / L.sh;
     ctx.save();
     ctx.globalAlpha = S.fadeAlpha(it, lt) * clamp(num(a.opacity, 1), 0, 1);
-    // transitions: TI = this clip coming in, TO = this clip's held tail going out
-    const TI = !tail && !pv ? S.transIn(project, it) : null, trIn = TI && lt < TI.d ? TI : null;
-    const qi = trIn ? clamp(lt / trIn.d, 0, 1) : 1, qo = tail ? clamp((time - end) / TO.d, 0, 1) : 0;
-    if (trIn && (S.TR_DIP[trIn.id] || S.TR_MOVE[trIn.id]) && qi < 0.5) { ctx.restore(); return; }
+    // basic transitions run centred on the cut: q = (time - (cut - d/2)) / d, same curves as before.
+    // trIn = this clip coming in (first-frame hold before the cut), trOut = this clip going out
+    // (real frames before the cut, held last frame after).
+    const TB = TO && !S.GLT.includes(TO.id) ? TO : null;
+    const wIn = IB && S.transWindow(it.start, IB.d, time), trIn = wIn && wIn.on ? IB : null;
+    const wOut = TB && S.transWindow(end, TB.d, time), trOut = wOut && wOut.on ? TB : null;
+    const q = trIn ? wIn.q : trOut ? wOut.q : 1;
+    if (trIn && (S.TR_DIP[trIn.id] || S.TR_MOVE[trIn.id]) && q < 0.5) { ctx.restore(); return; }
     // zoom / spin / shake / glitch: [formulas, progress through this side's half]
-    const mv = [trIn && S.TR_MOVE[trIn.id] && [S.TR_MOVE[trIn.id].b, (qi - 0.5) * 2], tail && S.TR_MOVE[TO.id] && [S.TR_MOVE[TO.id].a, Math.min(1, qo * 2)]].filter(Boolean);
+    const mv = [trIn && S.TR_MOVE[trIn.id] && [S.TR_MOVE[trIn.id].b, (q - 0.5) * 2], trOut && S.TR_MOVE[trOut.id] && [S.TR_MOVE[trOut.id].a, Math.min(1, q * 2)]].filter(Boolean);
     const mz = mv.reduce((z, [M, u]) => z * (M.z != null ? S.trVal(M.z, u) : 1), 1), mr = mv.reduce((r, [M, u]) => r + (M.r != null ? S.trVal(M.r, u) : 0), 0);
     const mx = mv.reduce((x, [M, u]) => x + (M.x != null ? S.trVal(M.x, u) : 0), 0);
     if (mx) ctx.translate(mx * project.w, 0);
-    if (trIn && trIn.id === 'fade') ctx.globalAlpha *= qi;
-    const sl = trIn && S.TR_SLIDE[trIn.id] ? [S.TR_SLIDE[trIn.id], 1 - S.ease3(qi)] : tail && S.TR_SLIDE[TO.id] ? [S.TR_SLIDE[TO.id], -S.ease3(qo)] : null;
+    if (trIn && trIn.id === 'fade') ctx.globalAlpha *= q;
+    const sl = trIn && S.TR_SLIDE[trIn.id] ? [S.TR_SLIDE[trIn.id], 1 - S.ease3(q)] : trOut && S.TR_SLIDE[trOut.id] ? [S.TR_SLIDE[trOut.id], -S.ease3(q)] : null;
     if (sl) ctx.translate(sl[0][0] * project.w * sl[1], sl[0][1] * project.h * sl[1]);
     const [tx, ty] = S.trkAt(it, lt);
     if (tx || ty) ctx.translate(tx * project.w, ty * project.h);
@@ -2599,7 +2636,7 @@ function drawItem(ctx, it, time, ov, srcOv, flat, noFx, project = P) {
       ctx.scale(it.flipH ? -1 : 1, it.flipV ? -1 : 1);
       ctx.translate(-(L.ox + L.cw / 2), -(L.oy + L.ch / 2));
     }
-    if (trIn && S.TR_GEQ[trIn.id]) S.transClip(ctx, trIn.id, S.ease3(qi), L.ox, L.oy, L.cw, L.ch);
+    if (trIn && S.TR_GEQ[trIn.id]) S.transClip(ctx, trIn.id, S.ease3(q), L.ox, L.oy, L.cw, L.ch);
     if (mz !== 1 || mr) { // inside the clip's own box, as the export crops it
       ctx.beginPath(); ctx.rect(L.ox, L.oy, L.cw, L.ch); ctx.clip();
       ctx.translate(L.ox + L.cw / 2, L.oy + L.ch / 2); ctx.rotate(mr * Math.PI / 180); ctx.scale(mz, mz); ctx.translate(-(L.ox + L.cw / 2), -(L.oy + L.ch / 2));
@@ -2627,7 +2664,7 @@ function drawItem(ctx, it, time, ov, srcOv, flat, noFx, project = P) {
       if (ctx === vctx && sel === it.id && inspTab === 'tAdjust' && colSub === 'mask' && !playing) drawMaskGuide(ctx, it.mask, L);
     }
     // dip to black/white: the clip's box fades to the colour (going out) or from it (coming in)
-    const dip = trIn && S.TR_DIP[trIn.id] ? [trIn.id, 1 - (qi - 0.5) * 2] : tail && S.TR_DIP[TO.id] ? [TO.id, Math.min(1, qo * 2)] : null;
+    const dip = trIn && S.TR_DIP[trIn.id] ? [trIn.id, 1 - (q - 0.5) * 2] : trOut && S.TR_DIP[trOut.id] ? [trOut.id, Math.min(1, q * 2)] : null;
     if (dip && dip[1] > 0) { ctx.globalAlpha *= dip[1]; ctx.fillStyle = S.TR_DIP[dip[0]]; ctx.fillRect(L.ox, L.oy, L.cw, L.ch); }
     if (ctx === vctx && sel === it.id && m.fill && it.fill && it.fill.type !== 'solid' && !playing) drawFillGuide(ctx, it.fill, L);
     ctx.restore();
@@ -2760,6 +2797,7 @@ const CAP_TPL = [
   { id: 'changa', s: { font: 'Changa', weight: 800, strokeW: 6, hl: '#ff9a2e' }, loop: 'pulse' },
   { id: 'greenBox', s: { font: 'Rubik', weight: 800, strokeW: 0, shadowOn: true, shadowBlur: 10, shadowDist: 3, hl: '#04201e', hlBg: '#5cff6a' }, anim: 'wordPop' },
 ];
+const freshCaptionStyle = () => ({ ...textDefaults(true), color: '#ffffff', strokeW: 0, strokes: [], shadowOn: false, shadows: [], glowOn: false, bgOn: false, hl: '#ffffff', hlBg: null });
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const proxyPrefs = {
@@ -2780,7 +2818,7 @@ function applyTpl(it, id) {
 }
 const textStyleById = new Map(TEXT_STYLES.map(preset => [preset.id, preset]));
 function presetStyle(id, caption) {
-  const style = { ...textDefaults(caption), ...textStyleById.get(id)?.s };
+  const style = { ...textDefaults(caption), ...(caption ? { strokeW: 0, hl: '#ffffff', hlBg: null } : {}), ...textStyleById.get(id)?.s };
   // Inspector color/width inputs edit layers in place.
   style.strokes = style.strokes.map(layer => ({ ...layer }));
   style.shadows = style.shadows.map(layer => ({ ...layer }));
@@ -2802,6 +2840,9 @@ const ANIM_IN = ['none', 'fade', 'slideUp', 'slideDown', 'slideLeft', 'slideRigh
   'flipIn', 'unfold', 'stretchIn', 'bounceIn', 'elastic', 'swingIn', 'rollIn', 'jackBox', 'blinkIn', 'glitchIn', 'wordDrop', 'wordZoom'];
 const ANIM_OUT = ['none', 'fade', 'slideUp', 'slideDown', 'slideLeft', 'slideRight', 'shrink', 'zoomOut', 'rotateOut', 'sink', 'wipe', 'typeErase',
   'flipOut', 'squash', 'stretchOut', 'fall', 'blinkOut', 'glitchOut', 'wordFadeOut'];
+const MaqtoTextAnims = window.MaqtoTextAnims || { IN: {}, OUT: {}, WORD_IN: {}, WORD_OUT: {}, CATS: [], name: id => id, catName: c => c };
+ANIM_IN.push(...Object.keys(MaqtoTextAnims.IN), ...Object.keys(MaqtoTextAnims.WORD_IN));
+ANIM_OUT.push(...Object.keys(MaqtoTextAnims.OUT), ...Object.keys(MaqtoTextAnims.WORD_OUT));
 const ANIM_LOOP = ['none', 'pulse', 'float', 'shake', 'swing', 'heartbeat', 'wave', 'flicker', 'jelly', 'bounce', 'tada', 'tilt', 'zoomBeat', 'jitter', 'breathe', 'blink', 'spinLoop', 'hop', 'wiggle', 'orbit', 'popBeat', 'rock'];
 // Repeatable pseudo-random in 0..1 (no Math.random: preview and export must match).
 const rnd = x => { const v = Math.sin(x * 12.9898 + 78.233) * 43758.5453; return v - Math.floor(v); };
@@ -2816,6 +2857,7 @@ function textState(it, lt) {
   const inD = num(it.inDur, 0.5), outD = Math.min(num(it.outDur, 0.4), it.dur), len = it.text.length;
   let alpha = 1, dx = 0, dy = 0, sc = 1, sx = 1, sy = 1, rot = 0, chars = Infinity, wipe = 1, wipeOut = 0, anim = false;
   const toks = [];
+  const TA = MaqtoTextAnims;
   if (inA !== 'none' && lt < inD && !/^(type|word)/.test(inA)) {
     anim = true;
     const p = clamp(lt / inD, 0, 1), e = EASE.out(p);
@@ -2856,7 +2898,25 @@ function textState(it, lt) {
         : inA === 'wordRise' ? { a: EASE.out(q), sc: 1, dy: (1 - EASE.out(q)) * size * 0.6 } : { a: EASE.out(q), sc: 1, dy: 0 };
     });
   }
+  if (TA.IN[inA] && lt < inD) {
+    anim = true; const d = TA.IN[inA].f(clamp(lt / inD, 0, 1), size, {});
+    alpha *= d.alpha ?? 1; dx += d.dx ?? 0; dy += d.dy ?? 0; sc *= d.sc ?? 1; sx *= d.sx ?? 1; sy *= d.sy ?? 1; rot += d.rot ?? 0; wipe = d.wipe ?? wipe;
+  }
+  if (TA.WORD_IN[inA]) {
+    const n = it.text.split(/\s+/).filter(Boolean).length, step = Math.min(0.14, inD / Math.max(1, n)), w = 0.28;
+    if (lt < (n - 1) * step + w) anim = true;
+    toks.push(i => { const q = clamp((lt - i * step) / w, 0, 1), d = TA.WORD_IN[inA].f(q, size, i, n); return { a: d.a ?? 1, sc: d.sc ?? 1, dy: d.dy ?? 0, dx: d.dx ?? 0, rot: d.rot ?? 0 }; });
+  }
   const r = it.dur - lt;
+  if (TA.OUT[outA] && r < outD) {
+    anim = true; const d = TA.OUT[outA].f(clamp(1 - r / outD, 0, 1), size, {});
+    alpha *= d.alpha ?? 1; dx += d.dx ?? 0; dy += d.dy ?? 0; sc *= d.sc ?? 1; sx *= d.sx ?? 1; sy *= d.sy ?? 1; rot += d.rot ?? 0; wipeOut = d.wipeOut ?? wipeOut;
+  }
+  if (TA.WORD_OUT[outA] && r < outD) {
+    const n = it.text.split(/\s+/).filter(Boolean).length, w = Math.min(0.28, outD * 0.7), step = n > 1 ? Math.min(0.14, (outD - w) / (n - 1)) : 0;
+    if (r < (n - 1) * step + w) anim = true;
+    toks.push(i => { const q = clamp(1 - (r - (n - 1 - i) * step) / w, 0, 1), d = TA.WORD_OUT[outA].f(q, size, i, n); return { a: d.a ?? 1, sc: d.sc ?? 1, dy: d.dy ?? 0, dx: d.dx ?? 0, rot: d.rot ?? 0 }; });
+  }
   if (outA !== 'none' && r < outD) {
     anim = true;
     const p = clamp(1 - r / outD, 0, 1), e = EASE.in(p);
@@ -2914,7 +2974,7 @@ function textState(it, lt) {
   }
   let word = -1;
   if (it.words) for (let i = 0; i < it.words.length; i++) if (it.words[i].s <= lt) word = i;
-  const tok = toks.length ? i => toks.reduce((m, f) => { const k = f(i); return { a: m.a * k.a, sc: m.sc * k.sc, dy: m.dy + k.dy }; }, { a: 1, sc: 1, dy: 0 }) : null;
+  const tok = toks.length ? i => toks.reduce((m, f) => { const k = f(i); return { a: m.a * k.a, sc: m.sc * k.sc, dy: m.dy + (k.dy || 0), dx: m.dx + (k.dx || 0), rot: m.rot + (k.rot || 0) }; }, { a: 1, sc: 1, dy: 0, dx: 0, rot: 0 }) : null;
   return { alpha, dx, dy, sc, sx, sy, rot, chars, wipe, wipeOut, tok, anim, word };
 }
 
@@ -2946,7 +3006,7 @@ function drawTextItem(ctx, pr, it, lt) {
   if ('letterSpacing' in ctx) ctx.letterSpacing = (arab ? 0 : num(st.spacing, 0)) + 'px';
   ctx.textBaseline = 'middle';
   ctx.direction = 'ltr';
-  const space = ctx.measureText(' ').width + (arab ? num(st.spacing, 0) * 3 : 0), maxW = pr.w * 0.86;
+  const space = ctx.measureText(' ').width + (arab ? num(st.spacing, 0) * 3 : 0), maxW = it.boxW ? Math.max(1, it.boxW * pr.w) : pr.w * 0.86;
   const widths = tokens.map(tk => ctx.measureText(tk).width);
   const lines = [];
   let cur = [], w = 0;
@@ -2962,22 +3022,25 @@ function drawTextItem(ctx, pr, it, lt) {
     shown = tokens.map(tk => { const v = tk.slice(0, Math.max(0, left)); left -= tk.length + 1; return v; });
   }
   const lh = st.size * num(st.lineH, 1.3), tk = S.trkAt(it, lt), cx = (num(it.x, 0.5) + tk[0]) * pr.w, cy = (num(it.y, 0.5) + tk[1]) * pr.h;
-  const blockW = Math.max(...lines.map(l => l.w)), top = cy - (lines.length * lh) / 2 + lh / 2;
+  const blockW = Math.max(...lines.map(l => l.w)), boxW = it.boxW ? maxW : blockW + st.size * 0.7;
+  const boxH = it.boxH ? Math.max(1, it.boxH * pr.h) : lines.length * lh;
+  const va = it.valign || 'middle', top = it.boxH ? cy - boxH / 2 + (va === 'top' ? lh / 2 : va === 'bottom' ? boxH - lines.length * lh + lh / 2 : (boxH - lines.length * lh) / 2 + lh / 2) : cy - (lines.length * lh) / 2 + lh / 2;
   const pad = st.size * 0.35;
-  if (ctx === vctx) textBoxes.set(it.id, { cx: cx + s.dx, cy: cy + s.dy, w: (blockW + pad * 2) * s.sc * s.sx * num(it.scale, 1), h: lines.length * lh * s.sc * s.sy * num(it.scale, 1), rot: s.rot * 180 / Math.PI + num(it.rotate, 0) });
+  if (ctx === vctx) textBoxes.set(it.id, { cx: cx + s.dx, cy: cy + s.dy, w: (it.boxW ? boxW : blockW + pad * 2) * s.sc * s.sx * num(it.scale, 1), h: (it.boxH ? boxH : lines.length * lh) * s.sc * s.sy * num(it.scale, 1), rot: s.rot * 180 / Math.PI + num(it.rotate, 0), text: true });
   ctx.translate(cx + s.dx, cy + s.dy);
   ctx.rotate(s.rot + num(it.rotate, 0) * Math.PI / 180);
   ctx.scale(s.sc * s.sx * num(it.scale, 1), s.sc * s.sy * num(it.scale, 1));
   ctx.translate(-cx, -cy);
   if (s.wipe < 1 || s.wipeOut > 0) { // reveal along the reading direction
-    const L = cx - blockW / 2 - pad, full = blockW + pad * 2, a = full * s.wipeOut, b = full * s.wipe;
+    const L = cx - (it.boxW ? boxW : blockW) / 2 - (it.boxW ? 0 : pad), full = it.boxW ? boxW : blockW + pad * 2, a = full * s.wipeOut, b = full * s.wipe;
     ctx.beginPath();
     if (rtl) ctx.rect(L + full - b, top - lh, b - a, lines.length * lh + lh); else ctx.rect(L + a, top - lh, b - a, lines.length * lh + lh);
     ctx.clip();
   }
   ctx.globalAlpha = alpha;
   const hlOK = it.words && it.words.length === tokens.length;
-  const lineLeft = ln => st.align === 'left' ? cx - blockW / 2 : st.align === 'right' ? cx + blockW / 2 - ln.w : cx - ln.w / 2;
+  const alignW = it.boxW ? boxW : blockW;
+  const lineLeft = ln => st.align === 'left' ? cx - alignW / 2 : st.align === 'right' ? cx + alignW / 2 - ln.w : cx - ln.w / 2;
   const fillFor = (y, i) => {
     if (hlOK && i === s.word) return st.hl;
     if (!st.gradOn) return st.color;
@@ -3046,7 +3109,7 @@ function drawTextItem(ctx, pr, it, lt) {
           if (k.a > 0 && k.sc > 0) {
             ctx.save();
             ctx.globalAlpha = alpha * k.a;
-            ctx.translate(mid, y + k.dy); ctx.scale(k.sc, k.sc); ctx.translate(-mid, -y);
+            ctx.translate(mid + (k.dx || 0), y + k.dy); ctx.rotate(k.rot || 0); ctx.scale(k.sc, k.sc); ctx.translate(-mid, -y);
             glyphs(txt, x, y, i);
             ctx.restore();
           }
@@ -3070,11 +3133,13 @@ function visibleTexts(pr, time) {
 
 const view = $('#view'), vctx = view.getContext('2d');
 const textBoxes = new Map(); // text id -> on-screen box, filled while drawing the preview
+let textBoxTool = false, textBoxGesture = null;
 let editId = null; // text being edited in place on the preview (not drawn on the canvas meanwhile)
 const selBox = $('#stage').appendChild(Object.assign(document.createElement('div'), { id: 'selbox', hidden: true,
-  innerHTML: '<i data-sh="nw"></i><i data-sh="ne"></i><i data-sh="sw"></i><i data-sh="se"></i><button data-sh="del"></button><button data-sh="rot"></button>' }));
+  innerHTML: '<i data-sh="nw"></i><i data-sh="ne"></i><i data-sh="sw"></i><i data-sh="se"></i><i data-sh="left"></i><i data-sh="right"></i><i data-sh="top"></i><i data-sh="bottom"></i><button data-sh="del"></button><button data-sh="rot"></button>' }));
 selBox.querySelector('[data-sh="del"]').innerHTML = icon('x');
 selBox.querySelector('[data-sh="rot"]').innerHTML = icon('rotate-cw');
+selBox.querySelectorAll('[data-sh="left"],[data-sh="right"],[data-sh="top"],[data-sh="bottom"]').forEach(h => h.hidden = true);
 function draw() {
   if (view.width !== P.w || view.height !== P.h) { view.width = P.w; view.height = P.h; fitView(); }
   let ap = animPreview && item(animPreview.id);
@@ -3082,7 +3147,10 @@ function draw() {
   textBoxes.clear();
   const vt = visibleTexts(playbackProject ?? P, t);
   const render = ctx => drawVisual(ctx, t, ap && !isText(ap) ? { id: ap.id, lt: animPreviewLt(ap) } : null, tid => {
-    for (const it of vt) if (it.track === tid && (!ap || it.id !== ap.id)) drawTextItem(ctx, P, it, t - it.start);
+    for (const it of vt) if (it.track === tid && (!ap || it.id !== ap.id)) {
+      const rest = !playing && !animPreview && it.id === sel && t - it.start < num(it.inDur, 0.5);
+      drawTextItem(ctx, P, rest ? { ...it, anim: 'none' } : it, t - it.start);
+    }
     if (ap && isText(ap) && ap.track === tid) drawTextItem(ctx, P, ap, animPreviewLt(ap));
   });
   objectGeometry = depthGeometry = null;
@@ -3168,7 +3236,7 @@ const updateScopes = MaqtoScopes.mount(dockPanels.scopes, () => { needsDraw = tr
 const wsKey = 'kadr.workspaces', validAccent = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 const accents = { wsTeal: ACCENT, wsOrange: '#ff8a3d', wsGreen: '#46c770', wsBlue: '#4a8dff', wsViolet: '#8b6cff', wsPink: '#ff5c9a', wsYellow: '#f5c542', wsRed: '#ff5a5a' };
 const cloneDock = tree => JSON.parse(JSON.stringify(tree));
-const dockGroups = new Map(), dockTabsObserver = new ResizeObserver(entries => entries.forEach(e => e.target.updateEdges()));
+const dockGroups = new Map();
 let ws, dockDrag;
 
 function loadWorkspaces() {
@@ -3252,7 +3320,6 @@ function revealPanel(id) {
 function renderDock() {
   const before = new Set(W.panels.filter(id => panelVisible(id) && dockPanels[id].closest('.dock-group')));
   const focused = document.activeElement, focusedTab = focused.dataset.dockTab;
-  dockTabsObserver.disconnect();
   dockGroups.clear();
   function build(node) {
     const el = document.createElement('div');
@@ -3288,12 +3355,6 @@ function renderDock() {
   dock.replaceChildren(el);
   if (focusedTab) dock.querySelector(`[data-dock-tab="${focusedTab}"]`)?.focus({ preventScroll: true });
   else if (dock.contains(focused) && !focused.closest('[hidden]')) focused.focus({ preventScroll: true });
-  for (const { bar } of dockGroups.values()) {
-    if (!bar) continue;
-    const active = bar.querySelector('.on');
-    const b = active.getBoundingClientRect(), r = bar.getBoundingClientRect();
-    if (b.left < r.left || b.right > r.right) bar.scrollLeft += (b.left + b.right - r.left - r.right) / 2;
-  }
   dockVisibility(before);
   persistDock();
 }
@@ -3319,27 +3380,6 @@ function dockHeader(el, group) {
     };
   }
   if (!multiple) return null;
-  const arrow = (side, dx) => {
-    const b = wrap.appendChild(document.createElement('button'));
-    b.className = 'tarr ' + side;
-    b.innerHTML = icon(side === 'l' ? 'chevron-left' : 'chevron-right');
-    b.setAttribute('aria-label', tr(dx < 0 ? 'wsScrollLeft' : 'wsScrollRight'));
-    b.onclick = () => bar.scrollBy({ left: dx * bar.clientWidth * 0.7 });
-    return b;
-  };
-  const left = arrow('l', -1), right = arrow('r', 1);
-  bar.updateEdges = () => {
-    const r = bar.getBoundingClientRect(), kids = [...bar.children].map(c => c.getBoundingClientRect());
-    left.hidden = Math.min(...kids.map(c => c.left)) >= r.left - 1;
-    right.hidden = Math.max(...kids.map(c => c.right)) <= r.right + 1;
-  };
-  bar.onscroll = bar.updateEdges;
-  bar.addEventListener('wheel', e => {
-    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-    bar.scrollLeft += e.deltaY * (LANG === 'ar' ? -1 : 1);
-    e.preventDefault();
-  }, { passive: false });
-  dockTabsObserver.observe(bar);
   return bar;
 }
 function dockSplitter(node, children, i, row, tracks) {
@@ -3712,9 +3752,9 @@ function laneBtns(x) {
     `<b data-lk="lock" class="${x.locked ? 'on' : ''}" title="${tr('laneLock')}">${icon(x.locked ? 'lock' : 'lock-open')}</b>` +
     `<b data-lk="hide" class="${off ? 'on' : ''}" title="${tr('laneHide')}">${icon(off ? 'eye-off' : 'eye')}</b></span>`;
 }
-// Shader transitions sit centred on the cut as a see-through box; drag its edges to change the length.
+// Transitions sit centred on the cut as a see-through box; drag its edges to change the length.
 function trBoxes(its) {
-  return its.filter(b => b.trans && S.GLT.includes(b.trans.id)).map(b => {
+  return its.filter(b => b.trans && (S.GLT.includes(b.trans.id) || S.TRANS.includes(b.trans.id))).map(b => {
     const T = S.transIn(P, b);
     return T ? `<b class="trn trbox" data-trn="${b.id}" title="${tr('tr_' + T.id)}" style="left:calc(${b.start - T.d / 2}px * var(--pps));width:calc(${T.d}px * var(--pps))"><i class="e l"></i>${icon('arrow-right-left')}<i class="e r"></i></b>` : '';
   }).join('');
@@ -4651,11 +4691,13 @@ function textSlot(dur) {
   return { track: x.id, start: t };
 }
 function addText(styleId) {
+  textBoxTool = false; $('#bTextBox')?.classList.remove('on'); $('#stage').classList.remove('text-box-tool');
   snapshot();
   const st = presetStyle(styleId);
   const it = { id: uid(), type: 'text', ...textSlot(3), dur: 3, text: tr('defaultText'), style: st, x: 0.5, y: 0.5, anim: 'pop', out: 'fade' };
   addTimelineItem(it);
   setSelection([it.id]);
+  needsDraw = true;
   refresh();
 }
 
@@ -5210,13 +5252,16 @@ function inspector() {
       const V = !isText(it);
       const key = { in: 'anim', out: 'out', loop: 'loop' }[animSub];
       const all = V ? Object.keys({ in: S.VA_IN, out: S.VA_OUT, loop: S.VA_LOOP }[animSub]) : null, catOf = a => MaqtoAnims.CAT[a] || 'basic';
-      const cats = V ? ['basic', ...MaqtoAnims.CATS.map(c => c[0])].filter(c => all.some(a => catOf(a) === c)) : [];
+      const textCatalog = { in: { ...MaqtoTextAnims.IN, ...MaqtoTextAnims.WORD_IN }, out: { ...MaqtoTextAnims.OUT, ...MaqtoTextAnims.WORD_OUT } };
+      const textAll = V ? null : [...{ in: ANIM_IN, out: ANIM_OUT, loop: ANIM_LOOP }[animSub]], textCat = a => textCatalog[animSub]?.[a]?.cat || 'basic';
+      const cats = V ? ['basic', ...MaqtoAnims.CATS.map(c => c[0])].filter(c => all.some(a => catOf(a) === c)) : ['basic', ...MaqtoTextAnims.CATS].filter(c => textAll.some(a => textCat(a) === c));
       if (V && !cats.includes(animCat)) animCat = 'basic';
-      const list = V ? ['none', ...all.filter(a => catOf(a) === animCat)] : { in: ANIM_IN, out: ANIM_OUT, loop: ANIM_LOOP }[animSub];
+      if (!V && !cats.includes(animCat)) animCat = 'basic';
+      const list = V ? ['none', ...all.filter(a => catOf(a) === animCat)] : ['none', ...textAll.filter(a => a !== 'none' && textCat(a) === animCat)];
       const curA = ({ slide: 'slideUp' })[it[key]] || it[key] || 'none';
       h.push(`<div class="seg">${['in', 'out', 'loop'].map(x => `<button data-asub="${x}" class="${x === animSub ? 'on' : ''}">${tr('an_' + x)}${(x === 'in' ? it.anim : x === 'out' ? it.out : it.loop) && (x === 'in' ? it.anim : x === 'out' ? it.out : it.loop) !== 'none' ? ' •' : ''}</button>`).join('')}</div>`);
-      if (V) h.push(`<div class="acats">${cats.map(c => `<button data-acat="${c}" class="${c === animCat ? 'on' : ''}">${tr('ac_' + c)}${all.includes(curA) && catOf(curA) === c ? ' •' : ''}</button>`).join('')}</div>`);
-      h.push(`<div class="agrid">${list.map(a => `<button data-anim="${a}" class="${a === curA ? 'on' : ''}">${a === 'none' ? icon('x') : `<canvas data-a="${a}" width="120" height="80"></canvas>`}<span>${tr('an_' + a)}</span></button>`).join('')}</div>`);
+      if (V || isText(it)) h.push(`<div class="acats">${cats.map(c => `<button data-acat="${c}" class="${c === animCat ? 'on' : ''}">${V ? tr('ac_' + c) : c === 'basic' ? tr('ac_basic') : MaqtoTextAnims.catName(c, LANG)}${(V ? all.includes(curA) && catOf(curA) === c : textAll.includes(curA) && textCat(curA) === c) ? ' •' : ''}</button>`).join('')}</div>`);
+      h.push(`<div class="agrid">${list.map(a => { const lib = textCatalog[animSub]?.[a]; const label = a === 'none' ? tr('an_none') : lib ? MaqtoTextAnims.name(a, LANG) : tr('an_' + a); return `<button data-anim="${a}" class="${a === curA ? 'on' : ''}">${a === 'none' ? icon('x') : `<canvas data-a="${a}" width="120" height="80"></canvas>`}<span>${label}</span></button>`; }).join('')}</div>`);
       if (animSub !== 'loop' && curA !== 'none') h.push(fld.range(animSub === 'in' ? 'inDur' : 'outDur', 'animDur', 0.1, 3, 0.05, it, animSub === 'in' ? 0.5 : 0.4));
       if (V) h.push(fades);
     }
@@ -5914,9 +5959,9 @@ $('#inspBody').addEventListener('click', e => {
     const id = pr.dataset.tpreset;
     const hadFocus = document.activeElement === pr;
     snapshot();
-    const { size, font, weight, hl, dir } = it.style;
+    const { size, font, weight, dir } = it.style;
     const ps = textStyleById.get(id).s;
-    it.style = { ...presetStyle(id, it.track === 'c1'), size, hl: ps.hl ?? hl, ...(dir ? { dir } : {}), ...(ps.font ? {} : { font, weight }) };
+    it.style = { ...presetStyle(id, it.track === 'c1'), size, ...(dir ? { dir } : {}), ...(ps.font ? {} : { font, weight }) };
     refresh();
     if (hadFocus) $(`[data-tpreset="${id}"]`)?.focus({ preventScroll: true });
   }
@@ -5965,6 +6010,7 @@ function placeSelBox() {
   selBox.hidden = !b;
   if (!b) return;
   Object.assign(selBox.style, at(b));
+  selBox.querySelectorAll('[data-sh="left"],[data-sh="right"],[data-sh="top"],[data-sh="bottom"]').forEach(h => h.hidden = !isText(it));
 }
 // Value of an animatable prop on the selected item, written as a keyframe when that prop is keyframed.
 const propNow = (it, k) => num(S.animAt(it, kfLt(it))[k], KF_DEF(it)[k]);
@@ -5975,6 +6021,31 @@ selBox.addEventListener('pointerdown', e => {
   e.preventDefault(); e.stopPropagation();
   if (h.dataset.sh === 'del') return removeSel();
   const r = selBox.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const edge = h.dataset.sh;
+  if (isText(it) && ['left', 'right', 'top', 'bottom'].includes(edge)) {
+    const b = boxOf(it);
+    if (!b) return;
+    const k = view.getBoundingClientRect().width / P.w, p0 = S.animAt(it, kfLt(it));
+    const w0 = b.w, h0 = b.h, x0 = num(p0.x, 0.5), y0 = num(p0.y, 0.5);
+    let changed = false;
+    const finish = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cancel); if (changed) { refresh(); inspector(); } };
+    const mv = ev => {
+      const d = S.textEdgeDrag(edge, (ev.clientX - e.clientX) / k, (ev.clientY - e.clientY) / k, b.rot, w0, h0, 12);
+      if (!changed) { snapshot(); changed = true; }
+      const rest = !playing && !animPreview && it.id === sel && t - it.start < num(it.inDur, 0.5);
+      const state = textState(rest ? { ...it, anim: 'none' } : it, t - it.start), factorX = Math.max(0.0001, state.sc * state.sx * num(it.scale, 1)), factorY = Math.max(0.0001, state.sc * state.sy * num(it.scale, 1));
+      // Box dimensions stay global; only their displayed geometry includes animation scale.
+      if (edge === 'left' || edge === 'right') it.boxW = d.w / (P.w * factorX); else it.boxH = d.h / (P.h * factorY);
+      setProp(it, 'x', x0 + d.dx / P.w); setProp(it, 'y', y0 + d.dy / P.h);
+      dirty = true; needsDraw = true;
+    };
+    const up = ev => { if (ev.pointerId === e.pointerId) finish(); };
+    const cancel = ev => { if (ev.pointerId === e.pointerId) finish(); };
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    return;
+  }
   const s0 = propNow(it, 'scale'), r0 = propNow(it, 'rotate'), d0 = Math.max(4, Math.hypot(e.clientX - cx, e.clientY - cy)), a0 = Math.atan2(e.clientY - cy, e.clientX - cx);
   let changed = false;
   const mv = ev => {
@@ -6040,9 +6111,52 @@ function editTextInline(it) {
 $('#stage').addEventListener('pointerdown', e => { if (e.button === 0 && e.target === e.currentTarget && (sel || msel.size)) select(null); });
 $('#stage').addEventListener('pointerdown', depthPointer, true);
 window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && (textBoxTool || textBoxGesture)) { e.preventDefault(); e.stopImmediatePropagation(); textBoxGesture?.cancel?.(); textBoxTool = false; textBoxGesture = null; $('.text-box-ghost')?.remove(); $('#bTextBox').classList.remove('on'); $('#stage').classList.remove('text-box-tool'); }
+}, true);
+window.addEventListener('keydown', e => {
   if (!depthPicker || e.key !== 'Escape') return;
   e.preventDefault(); e.stopImmediatePropagation();
   endDepthPick();
+}, true);
+$('#bTextBox').onclick = () => {
+  textBoxTool = !textBoxTool;
+  $('#bTextBox').classList.toggle('on', textBoxTool);
+  $('#stage').classList.toggle('text-box-tool', textBoxTool);
+};
+view.addEventListener('pointerdown', e => {
+  if (!textBoxTool || e.button !== 0) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const r = view.getBoundingClientRect(), sr = $('#stage').getBoundingClientRect(), k = P.w / r.width, x0 = (e.clientX - r.left) * k, y0 = (e.clientY - r.top) * k;
+  const ghost = $('#stage').appendChild(Object.assign(document.createElement('div'), { className: 'text-box-ghost' }));
+  textBoxGesture = { cancel: () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', finish); window.removeEventListener('pointercancel', finish); ghost.remove(); textBoxGesture = null; } };
+  const paintGhost = (x, y) => Object.assign(ghost.style, { left: (r.left - sr.left + Math.min(x0, x) / k) + 'px', top: (r.top - sr.top + Math.min(y0, y) / k) + 'px', width: Math.abs(x - x0) / k + 'px', height: Math.abs(y - y0) / k + 'px' });
+  const move = ev => { const x = (ev.clientX - r.left) * k, y = (ev.clientY - r.top) * k; paintGhost(x, y); };
+  window.addEventListener('pointermove', move);
+  const finish = ev => {
+    window.removeEventListener('pointermove', move); ghost.remove();
+    if (!textBoxGesture) return; textBoxGesture = null;
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
+    if (ev.type !== 'pointerup') return;
+    const x1 = (ev.clientX - r.left) * k, y1 = (ev.clientY - r.top) * k;
+    let w = Math.abs(x1 - x0), h = Math.abs(y1 - y0), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    if (Math.hypot(w, h) < 8 * k) { w = P.w * 0.42; h = P.h * 0.2; cx = x0; cy = y0; }
+    w = clamp(w, 12, P.w); h = clamp(h, 12, P.h);
+    snapshot();
+    const st = presetStyle('plain'), ctx = document.createElement('canvas').getContext('2d');
+    ctx.font = `${st.weight} 100px "${st.font}"`;
+    const fit = w * 100 / Math.max(1, ctx.measureText(tr('defaultText')).width);
+    st.size = Math.max(8, Math.round(Math.min(h * 0.6, fit)));
+    const it = { id: uid(), type: 'text', ...textSlot(3), dur: 3, text: tr('defaultText'), style: st,
+      x: clamp(cx / P.w, 0, 1), y: clamp(cy / P.h, 0, 1), boxW: w / P.w, boxH: h / P.h, valign: 'middle', anim: 'pop', out: 'fade' };
+    addTimelineItem(it); setSelection([it.id]);
+    textBoxTool = false; $('#bTextBox').classList.remove('on'); $('#stage').classList.remove('text-box-tool');
+    dirty = needsDraw = true; refresh();
+    needsDraw = true; draw();
+    requestAnimationFrame(() => { needsDraw = true; editTextInline(it); });
+  };
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
 }, true);
 view.addEventListener('pointerdown', objectPointer, true);
 view.addEventListener('pointerdown', e => {
@@ -6096,8 +6210,10 @@ view.addEventListener('pointerdown', e => {
     capSync(); // with "apply to all" every caption moves along
     needsDraw = true;
   };
+  const finish = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', finish); window.removeEventListener('pointercancel', finish); guides(false, false); if (changed) inspector(); };
   window.addEventListener('pointermove', mv);
-  window.addEventListener('pointerup', () => { window.removeEventListener('pointermove', mv); guides(false, false); if (changed) inspector(); }, { once: true });
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
 });
 // Centre guide lines shown while a drag is snapped to the frame's middle
 const guideEls = ['v', 'h'].map(d => $('#stage').appendChild(Object.assign(document.createElement('i'), { className: 'guide ' + d, hidden: true })));
@@ -6927,14 +7043,19 @@ function toggleHidden() {
 }
 
 /* ---------- transitions pane ---------- */
-// The cut a transition goes on: the selected clip if a clip ends right where it starts, else the
-// clip right after the selected one, else the main-track cut nearest the playhead.
+// The cut a transition goes on: the selected clip's nearest valid cut, else the main-track cut
+// nearest the playhead.
 function transTarget() {
   if (selectedGroups().length) return null;
   const ok = b => b && inTimeline(b) && !isText(b) && media(b) && media(b).kind !== 'audio' && !b.hidden && S.transIn(P, { ...b, trans: { id: 'fade' } });
   const cur = sel && item(sel);
-  if (ok(cur)) return cur;
-  if (cur) { const nx = P.items.find(i => i.track === cur.track && i.id !== cur.id && Math.abs(i.start - cur.start - cur.dur) < 0.5 / P.fps); if (ok(nx)) return nx; }
+  if (cur) {
+    const candidates = [];
+    if (ok(cur)) candidates.push(cur);
+    const nx = P.items.find(i => i.track === cur.track && i.id !== cur.id && Math.abs(i.start - cur.start - cur.dur) < 0.5 / P.fps);
+    if (ok(nx)) candidates.push(nx);
+    if (candidates.length) return candidates.reduce((best, b) => Math.abs(b.start - t) < Math.abs(best.start - t) ? b : best);
+  }
   let best = null;
   for (const b of P.items) if (b.track === 'v1' && ok(b) && (!best || Math.abs(b.start - t) < Math.abs(best.start - t))) best = b;
   return best;
@@ -6943,7 +7064,7 @@ function renderTrans() {
   const tg = transTarget(), T = tg && S.transIn(P, tg), cur = T ? T.id : 'none';
   $('#transHead').innerHTML = !tg ? `<p class="hint">${tr('trNone')}</p>` :
     `<p class="hint">${tr('trAt', { t: fmt(tg.start) })}</p>` + (T ? `<div class="f"><div class="lb"><span>${tr('dur')}</span><b>${T.d.toFixed(1)}s</b></div>` +
-      `<input type="range" id="trDur" min="0.1" max="${Math.min(2, tg.dur).toFixed(2)}" step="0.05" value="${T.d}"></div>` +
+      `<input type="range" id="trDur" min="0.1" max="${Math.min(2, tg.dur, T.prev.dur).toFixed(2)}" step="0.05" value="${T.d}"></div>` +
       (S.GLT.includes(T.id) ? `<div class="f"><div class="lb"><span>${tr('trDir')}</span></div><div class="seg trseg" style="grid-template-columns:repeat(4,1fr)">${[0, 1, 2, 3].map(d => `<button data-trdir="${d}" class="${d === T.dir ? 'on' : ''}">${d ? d * 90 + '°' : tr('trDir0')}</button>`).join('')}</div></div>` +
         `<div class="f"><div class="lb"><span>${tr('trEase')}</span></div><div class="seg trseg">${MaqtoGLT.EASES.map(k => `<button data-trease="${k}" class="${k === T.ease ? 'on' : ''}">${tr('tre_' + k)}</button>`).join('')}</div></div>` : '') : '');
   if (!TR_CATS.includes(trCat)) trCat = 'hot';
@@ -7001,9 +7122,9 @@ $('#transCards').addEventListener('pointerleave', trUnhover);
 function previewTrans(tg) {
   const T = S.transIn(P, tg);
   if (!T) return;
-  setPlaying(false); seek(Math.max(0, tg.start - 0.6)); setPlaying(true);
+  setPlaying(false); seek(Math.max(0, tg.start - T.d / 2 - 0.3)); setPlaying(true);
   clearTimeout(previewTrans.tm);
-  previewTrans.tm = setTimeout(() => { if (playing) setPlaying(false); }, (T.d + 1.2) * 1000);
+  previewTrans.tm = setTimeout(() => { if (playing) setPlaying(false); }, (T.d + 0.9) * 1000);
 }
 $('#transCards').addEventListener('click', e => {
   const b = e.target.closest('[data-tr]'), tg = b && transTarget();
@@ -8688,6 +8809,14 @@ async function exportDialog() {
   };
   $('.xp').onchange = sync;
   fileName.oninput = () => { add.title = exportName(true); };
+  // one click selects the whole name so typing replaces it; Enter in the dialog starts the export
+  fileName.onfocus = () => fileName.select();
+  fileName.onmouseup = e => { if (fileName.selectionStart !== fileName.selectionEnd || fileName._sel) return; fileName._sel = true; e.preventDefault(); fileName.select(); };
+  fileName.onblur = () => { fileName._sel = false; };
+  $('#mBox').onkeydown = e => {
+    if (!go.isConnected || e.key !== 'Enter' || e.isComposing || e.shiftKey || e.target.closest('#xPresetNameForm, textarea, select, button') || go.disabled) return;
+    e.preventDefault(); go.click();
+  };
   presetSelect.onchange = () => {
     nameForm.hidden = true;
     const preset = selectedPreset()?.preset;
@@ -9032,8 +9161,7 @@ async function autoCaptions() {
     if (!words.length) return toast(tr('noSpeech'));
     if (pick.some(i => item(i.id) !== i)) return;
     snapshot();
-    const prev = old[0] || P.items.find(i => i.track === 'c1');
-    const style = prev && isText(prev) ? prev.style : textDefaults(true);
+    const style = freshCaptionStyle();
     P.items = P.items.filter(i => !old.includes(i));
     const groups = S.groupWords(words);
     groups.forEach((g, i) => {
@@ -9042,7 +9170,7 @@ async function autoCaptions() {
       addTimelineItem({
         id: uid(), type: 'text', track: 'c1', start: g.start, dur: Math.max(0.2, end - g.start), text: g.text,
         words: g.words.map(w => ({ w: w.w, s: w.s - g.start, e: w.e - g.start })),
-        style: { ...style }, x: 0.5, y: 0.72, anim: 'pop', out: 'none',
+        style: { ...style }, x: 0.5, y: 0.72, anim: 'none', out: 'none', loop: 'none',
       }, group);
     });
     refresh();
