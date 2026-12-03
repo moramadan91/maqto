@@ -17,7 +17,7 @@ const writeConcat = (d, list, fps) => { const f = path.join(d, 'text.ffconcat');
 
 // Exercise the editor's actual pure textState implementation without starting its DOM UI.
 {
-  const source = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8').replace(/\r\n/g, '\n'); // Windows checkouts use CRLF
   const start = source.indexOf('function textState(it, lt) {'), end = source.indexOf('\n}\n\n// pr:', start) + 2;
   const textState = vm.runInNewContext(`(${source.slice(start, end)})`, {
     window: { MaqtoTextAnims }, MaqtoTextAnims, clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
