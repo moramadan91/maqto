@@ -1,0 +1,25 @@
+1. Screen recording (iPhone, latest iOS, starts at app launch):
+https://drive.google.com/file/d/1-5dgTsRwTUvP7aH7KW7SHBUEDOfV4dPz/view?usp=drivesdk
+
+2. Purpose and audience
+Maqto is a video editor for people who make short videos for social media: small business owners, creators and marketers, in Arabic and English. It solves the problem of editing a phone video into a finished post without a computer or an account: trim, add text and auto captions, music, filters and transitions, then export in the right size (9:16, 1:1, 16:9).
+
+3. How to use it
+No login, no account, no sample files needed. Any video in Photos works.
+- Open the app and tap "New video", then pick one or more videos from Photos.
+- The editor opens with the timeline at the bottom. Tap a clip to trim, split or change speed.
+- Add text, captions (auto, from the speech in the video), music, filters and transitions from the bottom toolbar.
+- Tap Export: the video is saved to Photos. Export can continue in the background and shows a notification when done.
+Permissions are asked only when a feature needs them: Photos (pick and save videos) and Microphone (voice-over recording).
+
+4. External services
+None of our own. There is no server, account system, analytics, ads, payments or AI cloud service. All editing, AI processing and export run on the device.
+Auto captions use the open-source Whisper speech model. The first time, the app downloads the model file (about 550 MB, data only, no code) from Hugging Face (huggingface.co); after that captions work offline. Other AI tools use small open-source models bundled in the app.
+
+5. Regional differences
+None. The app works the same in all regions. The interface is in English and Arabic and follows the device language.
+
+6. Regulated industry / third-party material
+Not applicable. The app is not in a regulated industry and contains no protected third-party content. Users edit their own videos and audio. Bundled fonts are open-source (SIL Open Font License).
+
+The app has no account creation, no user-generated content shared with other users, and no paid content or in-app purchases.

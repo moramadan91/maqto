@@ -52,6 +52,21 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
+#[cfg(target_os = "ios")]
+fn configure_ios_page_scroll(inner: *mut std::ffi::c_void) {
+    use objc2::{msg_send, runtime::AnyObject};
+    unsafe {
+        let wk = inner as *mut AnyObject;
+        let scroll: *mut AnyObject = msg_send![wk, scrollView];
+        let _: () = msg_send![scroll, setMinimumZoomScale: 1.0_f64];
+        let _: () = msg_send![scroll, setMaximumZoomScale: 1.0_f64];
+        let _: () = msg_send![scroll, setZoomScale: 1.0_f64];
+        let _: () = msg_send![scroll, setBouncesZoom: false];
+        let _: () = msg_send![scroll, setBounces: false];
+        let _: () = msg_send![scroll, setContentInsetAdjustmentBehavior: 2_isize];
+    }
+}
+
 fn exe_name(name: &str) -> String {
     if cfg!(windows) { format!("{name}.exe") } else { name.to_string() }
 }
@@ -1697,8 +1712,12 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_menu(app_menu(app.handle())?)?;
             app.manage(mcp::Bridge::start(app.handle().clone()));
-            // the editor UI is drawn at 80%: denser, closer to other desktop editors (all page coordinates scale with it)
+            // the editor UI is drawn at 80%: denser, closer to other desktop editors (all page coordinates scale with it).
+            // Desktop only: the phone UI is laid out for its own screen.
+            #[cfg(desktop)]
             if let Some(w) = app.get_webview_window("main") { let _ = w.set_zoom(0.8); }
+            #[cfg(target_os = "ios")]
+            if let Some(w) = app.get_webview_window("main") { let _ = w.with_webview(|wv| configure_ios_page_scroll(wv.inner())); }
             // Windows/Linux pass a double-clicked project as the first argument
             if let Some(a) = std::env::args().nth(1) { offer_file(app.handle(), PathBuf::from(a)); }
             // launch intro runs in its own small window (it calls splash_done when it ends); the editor
@@ -1706,6 +1725,12 @@ pub fn run() {
             let h = app.handle().clone();
             std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(6)); splash_done(h); });
             Ok(())
+        })
+        .on_page_load(|webview, payload| {
+            #[cfg(target_os = "ios")]
+            if payload.event() == tauri::webview::PageLoadEvent::Finished && webview.label() == "main" {
+                let _ = webview.with_webview(|wv| configure_ios_page_scroll(wv.inner()));
+            }
         })
         .on_window_event(|w, e| if w.label() == "main" { match e {
             // The page decides: it asks to save unsaved work, then calls quit_app.
