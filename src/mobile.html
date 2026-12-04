@@ -178,7 +178,18 @@ html { touch-action: pan-x pan-y; } /* preserve panel gestures without page pinc
 .clip.v.ov { border: 1px solid var(--stroke-hi); }
 .clip.e { background: rgba(255,92,138,.22); border: 1px solid rgba(255,92,138,.55); }
 .clip.e.filter { background: rgba(92,211,198,.25); border-color: rgba(92,211,198,.8); }
-.ghost { z-index: 8; pointer-events: none; outline: 2px solid var(--accent); transform: scale(1.05); opacity: 1 !important; }
+.clip.ghost { z-index: 8; pointer-events: none; outline: 2px solid var(--accent); transform: scale(1.05); opacity: 1 !important; }
+#dnDone { min-width: 44px; min-height: 44px; }
+/* text sheet only: compact so the preview stays visible above it */
+#sheet.txsheet { max-height: 45vh; max-height: 45dvh; }
+#sheet.txsheet .body { min-height: 0; }
+#sheet.txsheet h3 { font-size: 12.5px; margin: 10px 2px 6px; }
+#sheet.txsheet .txfamilies, #sheet.txsheet .txstyles, #sheet.txsheet .txcolors, #sheet.txsheet .txfonts { padding-bottom: 6px; gap: 6px; }
+#sheet.txsheet .txfamilies button { font-size: 13px; padding: 5px 10px; }
+#sheet.txsheet .txstyle { width: 64px; height: 52px; }
+#sheet.txsheet .txcolors button { width: 30px; height: 30px; }
+#sheet.txsheet .field input { padding: 7px 10px; }
+#sheet.txsheet .txsize { min-height: 34px; font-size: 14px !important; }
 .dropln { position: absolute; left: 0; right: 0; border-radius: 8px; background: rgba(92,211,198,.14); border: 1px solid rgba(92,211,198,.6); pointer-events: none; }
 .dropln.new { background: var(--accent); border: 0; border-radius: 1px; }
 .clip.sel { outline: 2px solid #fff; outline-offset: 0; z-index: 2; }
@@ -1053,12 +1064,13 @@ function tool(k) {
 /* sheets */
 function sheet(title, html, ok) {
   sheetRun++;
+  $('#sheet').classList.remove('txsheet');
   $('#shT').textContent = title; $('#shB').innerHTML = html; $('#sheet').hidden = false;
   $('#shOk').onclick = () => { if (ok) ok(); closeSheet(); };
 }
 let transCancel = null, sheetRun = 0;
 function resetSheet(run) { if (run !== sheetRun) return; $('#shB').querySelectorAll('button').forEach(b => b.disabled = false); $('#shB').querySelectorAll('.prog').forEach(b => b.hidden = true); }
-function closeSheet() { if (transCancel) { transCancel(); transCancel = null; } $('#sheet').hidden = true; }
+function closeSheet() { if (transCancel) { transCancel(); transCancel = null; } $('#sheet').hidden = true; $('#sheet').classList.remove('txsheet'); }
 // draft lives outside the sheet DOM: fontSheet() replaces the sheet body, then re-opens textSheet(draft) so text/style/size/color survive
 function textSheet(edit, prev) {
   const draft = prev || { edit: edit || null, text: edit ? edit.name : '', style: edit?.style ? { ...edit.style } : null };
@@ -1075,8 +1087,9 @@ function textSheet(edit, prev) {
     snap(); if (draft.edit) draft.edit.name = v; else P.items.push({ id: uid++, lane: freeLane('t', t, 3), kind: 'text', name: v, start: t, base: 3, speed: 1, ...(draft.style ? {style:draft.style} : {}) });
     toast(draft.edit ? 'اتعدل النص' : 'اتضاف النص'); render();
   });
+  $('#sheet').classList.add('txsheet');
   const sync = () => { if (draft.edit && draft.style) draft.edit.style = draft.style; draw(); }; // edits preview live; new text commits on OK
-  const redrawStyles = () => { const list=MaqtoTextStyles.TEXT_STYLES.filter(s=>s.family===family); $('#txStyles').innerHTML=list.map(s=>{const st={...MaqtoTextStyles.textDefaults(false),...s.s,size:27};return `<button class="txstyle" data-txs="${s.id}" style="font:${st.italic?'italic ':''}${st.weight} 27px '${esc(st.font)}';color:${st.color};-webkit-text-stroke:${Math.min(st.strokeW,2)}px ${st.stroke};text-shadow:${st.shadowOn?`1px 2px ${st.shadowBlur}px ${st.shadowColor}`:st.glowOn?`0 0 ${st.glowSize/3}px ${st.glowColor}`:'none'};background:${st.bgOn?st.bg:'#242529'}">Aa نص</button>`}).join(''); };
+  const redrawStyles = () => { const list=MaqtoTextStyles.TEXT_STYLES.filter(s=>s.family===family); $('#txStyles').innerHTML=list.map(s=>{const st={...MaqtoTextStyles.textDefaults(false),...s.s,size:20};return `<button class="txstyle" data-txs="${s.id}" style="font:${st.italic?'italic ':''}${st.weight} 20px '${esc(st.font)}';line-height:1;color:${st.color};-webkit-text-stroke:${Math.min(st.strokeW,2)}px ${st.stroke};text-shadow:${st.shadowOn?`1px 2px ${st.shadowBlur}px ${st.shadowColor}`:st.glowOn?`0 0 ${st.glowSize/3}px ${st.glowColor}`:'none'};background:${st.bgOn?st.bg:'#242529'}">Aa نص</button>`}).join(''); };
   redrawStyles();
   $('#shB').querySelector('.txfamilies').onclick=e=>{const b=e.target.closest('[data-txf]');if(!b)return;family=b.dataset.txf;$('#shB').querySelectorAll('[data-txf]').forEach(x=>x.setAttribute('aria-pressed',x===b));redrawStyles();};
   $('#txStyles').onclick=e=>{const b=e.target.closest('[data-txs]');if(!b)return;const preset=MaqtoTextStyles.TEXT_STYLES.find(s=>s.id===b.dataset.txs);if(!preset)return;draft.style={...MaqtoTextStyles.textDefaults(false),...preset.s,size:draft.style?.size||110};sync();};
