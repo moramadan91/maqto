@@ -3,6 +3,7 @@
 <title>ماكتو موبايل</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
+@import url('fonts/gf/fonts.css');
 @font-face { font-family: Cairo; src: url(fonts/Cairo.ttf); font-weight: 200 1000; }
 /* Layout: one phone column; flat, solid panels follow Maqto desktop.
    Home -> permission -> picker -> editor (preview / controls / timeline / swipe dock) -> export -> saved. */
@@ -176,6 +177,7 @@ html { touch-action: pan-x pan-y; } /* preserve panel gestures without page pinc
 .clip.off { opacity: .4; }
 .clip.v.ov { border: 1px solid var(--stroke-hi); }
 .clip.e { background: rgba(255,92,138,.22); border: 1px solid rgba(255,92,138,.55); }
+.clip.e.filter { background: rgba(92,211,198,.25); border-color: rgba(92,211,198,.8); }
 .ghost { z-index: 8; pointer-events: none; outline: 2px solid var(--accent); transform: scale(1.05); opacity: 1 !important; }
 .dropln { position: absolute; left: 0; right: 0; border-radius: 8px; background: rgba(92,211,198,.14); border: 1px solid rgba(92,211,198,.6); pointer-events: none; }
 .dropln.new { background: var(--accent); border: 0; border-radius: 1px; }
@@ -198,7 +200,7 @@ html { touch-action: pan-x pan-y; } /* preserve panel gestures without page pinc
 .clip.t.st { background: rgba(var(--audio),.28); border-color: rgba(var(--audio),.6); }
 .addrow { position: absolute; top: 3px; bottom: 3px; display: flex; align-items: center; gap: 4px; padding: 0 12px; border-radius: 8px; background: var(--raised); border: 1px solid var(--stroke); font-size: 11.5px; color: var(--dim); white-space: nowrap; }
 .addrow svg { width: 14px; height: 14px; }
-.tr { position: absolute; width: 18px; height: 18px; margin-left: -9px; top: 50%; margin-top: -9px; border-radius: 6px; background: #fff; color: #000; display: grid; place-items: center; z-index: 3; }
+.tr { position: absolute; width: 32px; height: 32px; margin-left: -16px; top: 50%; margin-top: -16px; border-radius: 8px; background: #fff; color: #000; display: grid; place-items: center; z-index: 6; touch-action: manipulation; }
 .tr svg { width: 12px; height: 12px; stroke-width: 2.4; }
 .tr.set { background: var(--accent); }
 .phk { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 46px; height: 34px; padding: 2px 7px 12px; pointer-events: auto; touch-action: none; background: none; border: 0; }
@@ -227,6 +229,17 @@ html { touch-action: pan-x pan-y; } /* preserve panel gestures without page pinc
 .trcats button { padding: 7px 13px; border-radius: 8px; background: var(--glass-hi); white-space: nowrap; font-size: 12px; font-weight: 700; color: var(--dim); }
 .trcats button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .trgrid { max-height: 46vh; overflow-y: auto; }
+.txfamilies,.txstyles,.txcolors,.txfonts,.txanims { display:flex; gap:8px; overflow-x:auto; direction:ltr; scrollbar-width:none; padding:2px 0 9px; }
+.txfamilies button,.txanims button { flex:none; background:var(--glass-hi); border:1px solid var(--stroke); border-radius:8px; padding:7px 12px; font-size:16px; }
+.txfamilies button[aria-pressed=true],.txanims button[aria-pressed=true] { background:var(--accent); color:var(--accent-ink); }
+.txstyles { max-height:150px; }
+.txstyle { flex:none; width:82px; height:68px; border:1px solid var(--stroke); border-radius:9px; background:#242529; display:flex; align-items:center; justify-content:center; font-size:23px; overflow:hidden; }
+.txcolors button { flex:none; width:34px; height:34px; border-radius:50%; border:2px solid rgba(255,255,255,.28); }
+.txfonts select,.txsize { min-height:42px; font-size:16px!important; background:var(--well); color:var(--text); border:1px solid var(--stroke); border-radius:8px; padding:8px; }
+.fontrows { max-height:52vh; overflow:auto; display:grid; gap:4px; direction:ltr; }
+.fontrow { min-height:48px; display:flex; align-items:center; justify-content:space-between; padding:8px 12px; border-radius:8px; background:var(--glass-hi); text-align:left; font-size:16px; }
+.fontrow small { font-size:18px; color:var(--dim); }
+.txsize { width:78px; }
 .stq { width: 100%; box-sizing: border-box; margin: 0 0 8px; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--stroke); background: var(--well); color: inherit; font: inherit; font-size: 16px; }
 .stk { display: flex; flex-wrap: wrap; gap: 4px; }
 .stk > button { width: 48px; height: 48px; font-size: 30px; background: none; border: 0; padding: 0; line-height: 1; }
@@ -387,6 +400,8 @@ html { touch-action: pan-x pan-y; } /* preserve panel gestures without page pinc
 
 <script src="gltrans.js"></script>
 <script src="i18n.js"></script><script src="shared.js"></script><script src="emoji.js"></script><script src="iconlib.js"></script>
+<script src="fontcat.js"></script><script src="anims.js"></script><script src="animfx.js"></script>
+<script src="textstyles.js"></script><script src="textanims.js"></script>
 <script>
 document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
 document.addEventListener('gesturechange', e => e.preventDefault(), { passive: false });
@@ -686,7 +701,10 @@ async function openProject(p) { // the real app loads the project's files from t
   openNow(p); if (missing) toast(`${missing} ملف${missing === 1 ? '' : 'ات'} مفقود`);
 }
 function openNow(p) {
-  P = p; t = 0; sel = null; hist = []; fut = []; playing = false;
+  P = p;
+  if (p.filter) { const old = p.filter, legacy = { 'دافي':'warm', 'سينما':'moody', 'أبيض وأسود':'bw', 'حيوي':'vivid', 'بارد':'cool', 'فيلم قديم':'seventies', 'ليل':'noir', 'Warm':'warm', 'Cinema':'moody', 'Black & White':'bw', 'Vivid':'vivid', 'Cool':'cool', 'Old Film':'seventies', 'Night':'noir' }, id = MaqtoShared.PRESETS[old] ? old : legacy[old]; const end = Math.max(3, ...p.items.map(i => i.start + dur(i))); if (id) { p.items.push({ id: uid++, lane: freeLane('e', 0, end), kind: 'filter', filter: id, start: 0, base: end, speed: 1, name: 'فلتر' }); delete p.filter; } }
+  for (const c of p.items) if (c.trans) c.trans = trId(c.trans) || null; // legacy transition ids normalized once on load; paint() must stay pure
+  t = 0; sel = null; hist = []; fut = []; playing = false;
   $('#frame').style.setProperty('--ar', p.ar || '9/16'); // the saved frame size comes back with the project
   $('#eName').textContent = p.name;
   go('editor'); updUndo(); setPlay(); renderDock(); render(); fitCanvas();
@@ -762,7 +780,7 @@ function clipHtml(i, half) {
   const w = Math.max(dur(i) * pps - 2, 12), pos = `left:${half + i.start * pps}px;width:${w}px`, selected = i.id === sel, s = (selected ? ' sel' : '') + (i.hide ? ' off' : ''), edges = selected ? `<i class="edge l" style="--ew:${Math.min(28, w / 2)}px" data-edge="l"></i><i class="edge r" style="--ew:${Math.min(28, w / 2)}px" data-edge="r"></i>` : '';
   if (isVis(i.lane)) return `<div class="clip v${i.lane === 'v' ? '' : ' ov'}${s}" data-id="${i.id}" style="${pos};--h:${i.h}">${strip(i)}<span class="du">${dur(i).toFixed(1)}s${i.speed !== 1 ? ' · ' + i.speed + 'x' : ''}</span>${edges}</div>`;
   if (i.lane[0] === 'a') return `<div class="clip a${s}" data-id="${i.id}" style="${pos};--c:var(${i.c})">${wave(i)}<span>${esc(i.name)}</span>${edges}</div>`;
-  if (i.lane[0] === 'e') return `<div class="clip e${s}" data-id="${i.id}" style="${pos}"><span>${esc(i.fx ? fxName(i.fx.id) : i.name)}</span>${edges}</div>`;  // fx label follows the current language
+  if (i.lane[0] === 'e') return `<div class="clip e${i.kind === 'filter' ? ' filter' : ''}${s}" data-id="${i.id}" style="${pos}"><span>${esc(i.kind === 'filter' ? flName(i.filter) : i.fx ? fxName(i.fx.id) : i.name)}</span>${edges}</div>`;
   return `<div class="clip t${i.kind === 'sticker' ? ' st' : ''}${s}" data-id="${i.id}" style="${pos}"><span>${esc(i.name)}</span>${edges}</div>`;
 }
 sc.addEventListener('scroll', () => { stick(); if (zoomScroll) { zoomScroll = false; return; } if (g && (g.type === 'pinch' || g.type === 'trim')) return; if (playing) return; t = Math.max(0, Math.min((sc.scrollLeft + phOff) / pps, total())); endLine(); requestDraw(); });
@@ -802,7 +820,7 @@ const zoomTo = v => { pps = Math.min(150, Math.max(14, v)); zoomGeometry(); };
 function tap(el) {
   const add = el.closest('[data-add]'); if (add) return tool(add.dataset.add[0] === 't' ? 'text' : 'audio');
   const trb = el.closest('[data-tr]'); if (trb) return transSheet(+trb.dataset.tr);
-  const c = el.closest('.clip'); select(c ? +c.dataset.id : null);
+  const c = el.closest('.clip'); if (c) { const it = P.items.find(i => i.id === +c.dataset.id); select(it.id); if (it.kind === 'filter') return filterSheet(it); return; } select(null);
 }
 $('#track').addEventListener('click', e => { if (e.detail === 0) tap(e.target); }); // keyboard activation
 sc.addEventListener('pointerdown', e => {
@@ -940,7 +958,7 @@ function endDrag(commit) {
 /* ---------- dock ---------- */
 const MAIN = [['scissors', 'تعديل', 'editsel'], ['layers', 'طبقة', 'overlay', 1], ['music', 'صوت', 'audio'], ['mic', 'تسجيل صوت', 'record'], ['text', 'نص', 'text'], ['cc', 'كابشن تلقائي', 'captions', 1], ['trans', 'انتقالات', 'trans'], ['sticker', 'ستيكرات', 'stickers'], ['filter', 'فلاتر', 'filters'], ['fx', 'تأثيرات', 'effects'], ['stems', 'فصل الأصوات', 'stems', 1], ['cutout', 'إزالة الخلفية', 'cutout'], ['stab', 'تثبيت', 'stab'], ['denoise', 'تنقية الصوت', 'denoise'], ['slow', 'حركة بطيئة', 'slow'], ['ratio', 'المقاس', 'ratio'], ['bg', 'الخلفية', 'bg'], ['marker', 'علامة', 'marker']];
 const CLIP = {
-  v: [['split', 'قص', 'split'], ['trimL', 'شيل اللي قبل', 'trimL'], ['trimR', 'شيل اللي بعد', 'trimR'], ['speed', 'السرعة', 'speed'], ['vol', 'الصوت', 'vol'], ['mute', 'كتم', 'mute'], ['eye', 'إخفاء', 'hide'], ['denoise', 'تنقية الصوت', 'denoise', 1], ['crop', 'قص الإطار', 'crop'], ['mirror', 'مرآة', 'mirror'], ['rotate', 'لف 90°', 'rotate'], ['freeze', 'تجميد', 'freeze', 1], ['anim', 'حركات', 'anim'], ['filter', 'فلتر', 'filters'], ['cutout', 'إزالة الخلفية', 'cutout'], ['stab', 'تثبيت', 'stab'], ['swap', 'استبدال', 'replace'], ['dup', 'تكرار', 'dup'], ['del', 'حذف', 'del']],
+  v: [['cutout', 'إزالة الخلفية', 'cutout', 1], ['stems', 'فصل الأصوات', 'stems', 1], ['stab', 'تثبيت', 'stab', 1], ['denoise', 'تنقية الصوت', 'denoise', 1], ['slow', 'حركة بطيئة', 'slow', 1], ['split', 'قص', 'split'], ['trimL', 'شيل اللي قبل', 'trimL'], ['trimR', 'شيل اللي بعد', 'trimR'], ['anim', 'حركة الصور', 'anim'], ['speed', 'السرعة', 'speed'], ['vol', 'الصوت', 'vol'], ['mute', 'كتم', 'mute'], ['eye', 'إخفاء', 'hide'], ['crop', 'قص الإطار', 'crop'], ['mirror', 'مرآة', 'mirror'], ['rotate', 'لف 90°', 'rotate'], ['freeze', 'تجميد', 'freeze', 1], ['filter', 'فلتر', 'filters'], ['swap', 'استبدال', 'replace'], ['dup', 'تكرار', 'dup'], ['del', 'حذف', 'del']],
   a: [['split', 'قص', 'split'], ['trimL', 'شيل اللي قبل', 'trimL'], ['trimR', 'شيل اللي بعد', 'trimR'], ['vol', 'الصوت', 'vol'], ['mute', 'كتم', 'mute'], ['eye', 'إخفاء', 'hide'], ['speed', 'السرعة', 'speed'], ['denoise', 'تنقية', 'denoise'], ['stems', 'فصل الأصوات', 'stems'], ['dup', 'تكرار', 'dup'], ['del', 'حذف', 'del']],
   e: [['split', 'قص', 'split'], ['trimL', 'شيل اللي قبل', 'trimL'], ['trimR', 'شيل اللي بعد', 'trimR'], ['dup', 'تكرار', 'dup'], ['del', 'حذف', 'del']],
   t: [['edit', 'تعديل', 'textedit'], ['anim', 'حركات', 'anim'], ['split', 'قص', 'split'], ['trimL', 'شيل اللي قبل', 'trimL'], ['trimR', 'شيل اللي بعد', 'trimR'], ['dup', 'تكرار', 'dup'], ['del', 'حذف', 'del']]
@@ -963,6 +981,7 @@ function needClip(fn, label) { const it = cur() || vAt(); if (!it) return toast(
 const freeAudioLane = (s0 = t, d = 6) => freeLane('a', s0, d);
 function tool(k) {
   const it = cur();
+  if (!it && ['cutout','stems','stab','denoise','slow'].includes(k)) { const v = vAt(), label = ({cutout:'إزالة الخلفية',stems:'فصل الأصوات',stab:'تثبيت',denoise:'تنقية الصوت',slow:'حركة بطيئة'})[k]; if (v) toast(`${v.name || 'الكليب'} · ${T(label)}`); }
   switch (k) {
     case 'editsel': { const v = vAt(); return v ? select(v.id) : toast('ضيف كليب الأول'); }
     case 'split': {
@@ -984,9 +1003,10 @@ function tool(k) {
     case 'captions': return captionSheet();
     case 'trans': { const v = P.items.filter(i => i.lane === 'v'); if (v.length < 2) return toast('محتاج كليبين عشان تحط انتقال بينهم'); const b = v.slice(0, -1).reduce((a, i) => Math.abs(i.start + dur(i) - t) < Math.abs(a.start + dur(a) - t) ? i : a); return transSheet(b.id); }
     case 'stickers': return stickerSheet();
-    case 'filters': return filterSheet();
-    case 'effects': case 'anim': return fxSheet(k);
-    case 'stems': return stemsRun();
+    case 'filters': return filterSheet(it && (isVis(it.lane) || it.kind === 'filter') ? it : null);
+    case 'anim': { const a = it || vAt(); return a && a.kind === 'text' ? textAnimSheet(a) : fxSheet(k); }
+    case 'effects': return fxSheet(k);
+    case 'stems': return stemsRun(it && isVis(it.lane) ? it : null);
     case 'ratio': return ratioSheet();
     case 'record': return recSheet();
     case 'trimL': case 'trimR': { // like desktop: drop the part before / after the white line
@@ -1009,8 +1029,8 @@ function tool(k) {
       toast('اتجمد الكادر ثانيتين'); return render();
     }
     case 'marker': { P.markers = P.markers || []; const j = P.markers.findIndex(m => Math.abs(m - t) < .15); if (j >= 0) { P.markers.splice(j, 1); toast('اتشالت العلامة'); } else { P.markers.push(t); toast('اتحطت علامة عند ' + fmt1(t)); } return render(); }
-    case 'cutout': return cutoutRun();
-    case 'stab': return stabRun();
+    case 'cutout': return cutoutRun(it && isVis(it.lane) ? it : null);
+    case 'stab': return stabRun(it && isVis(it.lane) ? it : null);
     case 'denoise': {
       const c = it || vAt(); if (!c) return toast('ضيف كليب الأول');
       const m = media(c.mid);
@@ -1025,7 +1045,7 @@ function tool(k) {
       }).catch(e => toast('التنقية فشلت: ' + (e && e.message || e))).finally(() => busy.delete('denoise'));
       return;
     }
-    case 'slow': return slowRun();
+    case 'slow': return slowRun(it && isVis(it.lane) ? it : null);
     case 'bg': return bgSheet();
   }
 }
@@ -1039,13 +1059,49 @@ function sheet(title, html, ok) {
 let transCancel = null, sheetRun = 0;
 function resetSheet(run) { if (run !== sheetRun) return; $('#shB').querySelectorAll('button').forEach(b => b.disabled = false); $('#shB').querySelectorAll('.prog').forEach(b => b.hidden = true); }
 function closeSheet() { if (transCancel) { transCancel(); transCancel = null; } $('#sheet').hidden = true; }
-function textSheet(edit) {
-  sheet(edit ? 'تعديل النص' : 'إضافة نص', `<div class="field"><input id="txIn" maxlength="40" placeholder="اكتب النص هنا" value="${esc(edit ? edit.name : '')}"></div>`, () => {
+// draft lives outside the sheet DOM: fontSheet() replaces the sheet body, then re-opens textSheet(draft) so text/style/size/color survive
+function textSheet(edit, prev) {
+  const draft = prev || { edit: edit || null, text: edit ? edit.name : '', style: edit?.style ? { ...edit.style } : null };
+  const families = MaqtoTextStyles.TEXT_STYLE_FAMILIES, familyAr = {clean:'بسيط',outline:'حدود',shadow:'ظل',glow:'توهج',color:'ألوان',gradient:'تدرج',box:'صندوق',social:'اجتماعي',arabic:'عربي'};
+  let family = 'clean';
+  const familyName = f => lang === 'en' ? ({clean:'Clean',outline:'Outline',shadow:'Shadow',glow:'Glow',color:'Color',gradient:'Gradient',box:'Box',social:'Social',arabic:'Arabic'}[f] || f) : familyAr[f] || f;
+  const html = `<div class="field"><input id="txIn" maxlength="40" placeholder="اكتب النص هنا" value="${esc(draft.text)}"></div>
+    <h3>${lang==='en'?'Style library':'مكتبة الأنماط'}</h3><div class="txfamilies">${families.map(f=>`<button data-txf="${f}" aria-pressed="${f===family}">${familyName(f)}</button>`).join('')}</div><div class="txstyles" id="txStyles"></div>
+    <h3>${lang==='en'?'Color':'اللون'}</h3><div class="txcolors">${['#ffffff','#5cd3c6','#ffe14d','#ff3b3b','#ff9a2e','#3aa0ff','#5cff6a','#ff5ca8','#111318'].map(c=>`<button data-txc="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}</div>
+    <h3>${lang==='en'?'Font and size':'الخط والحجم'}</h3><div class="txfonts"><button id="txFont" class="txsize" type="button">Cairo</button><input id="txSize" class="txsize" type="number" min="16" max="240" value="${draft.style?.size || 110}" aria-label="${lang==='en'?'Size':'الحجم'}"></div>`;
+  sheet(edit ? 'تعديل النص' : 'إضافة نص', html, () => {
     const v = $('#txIn').value.trim(); if (!v) return;
-    snap(); if (edit) edit.name = v; else P.items.push({ id: uid++, lane: freeLane('t', t, 3), kind: 'text', name: v, start: t, base: 3, speed: 1 });
-    toast(edit ? 'اتعدل النص' : 'اتضاف النص'); render();
+    draft.text = v;
+    snap(); if (draft.edit) draft.edit.name = v; else P.items.push({ id: uid++, lane: freeLane('t', t, 3), kind: 'text', name: v, start: t, base: 3, speed: 1, ...(draft.style ? {style:draft.style} : {}) });
+    toast(draft.edit ? 'اتعدل النص' : 'اتضاف النص'); render();
   });
+  const sync = () => { if (draft.edit && draft.style) draft.edit.style = draft.style; draw(); }; // edits preview live; new text commits on OK
+  const redrawStyles = () => { const list=MaqtoTextStyles.TEXT_STYLES.filter(s=>s.family===family); $('#txStyles').innerHTML=list.map(s=>{const st={...MaqtoTextStyles.textDefaults(false),...s.s,size:27};return `<button class="txstyle" data-txs="${s.id}" style="font:${st.italic?'italic ':''}${st.weight} 27px '${esc(st.font)}';color:${st.color};-webkit-text-stroke:${Math.min(st.strokeW,2)}px ${st.stroke};text-shadow:${st.shadowOn?`1px 2px ${st.shadowBlur}px ${st.shadowColor}`:st.glowOn?`0 0 ${st.glowSize/3}px ${st.glowColor}`:'none'};background:${st.bgOn?st.bg:'#242529'}">Aa نص</button>`}).join(''); };
+  redrawStyles();
+  $('#shB').querySelector('.txfamilies').onclick=e=>{const b=e.target.closest('[data-txf]');if(!b)return;family=b.dataset.txf;$('#shB').querySelectorAll('[data-txf]').forEach(x=>x.setAttribute('aria-pressed',x===b));redrawStyles();};
+  $('#txStyles').onclick=e=>{const b=e.target.closest('[data-txs]');if(!b)return;const preset=MaqtoTextStyles.TEXT_STYLES.find(s=>s.id===b.dataset.txs);if(!preset)return;draft.style={...MaqtoTextStyles.textDefaults(false),...preset.s,size:draft.style?.size||110};sync();};
+  $('#shB').querySelector('.txcolors').onclick=e=>{const b=e.target.closest('[data-txc]');if(!b)return;draft.style={...MaqtoTextStyles.textDefaults(false),...draft.style,size:draft.style?.size||110,color:b.dataset.txc};sync();};
+  $('#txFont').textContent=draft.style?.font||'Cairo';
+  $('#txFont').onclick=()=>{draft.text=$('#txIn').value;fontSheet(draft);};
+  $('#txSize').onchange=e=>{draft.style={...MaqtoTextStyles.textDefaults(false),...draft.style,size:Math.max(16,Math.min(240,+e.target.value||110))};sync();};
   setTimeout(() => $('#txIn')?.focus(), 50);
+}
+function fontSheet(draft) {
+  const rows=(window.FONT_CAT||[]).filter(([f,,flags])=>flags.includes('b')||f==='Cairo'), filter='all'; let mode=filter,q='';
+  let fontObserver; const drawRows=()=>{const host=$('#fontRows');if(!host)return;if(fontObserver)fontObserver.disconnect();const hits=rows.filter(([f,,flags])=>(mode==='all'||(mode==='ar'?flags.includes('a'):!flags.includes('a')))&&f.toLowerCase().includes(q.toLowerCase()));host.innerHTML=hits.map(([f,,flags])=>`<button class="fontrow" data-font="${esc(f)}"><span>${esc(f)}</span><small style="font-family:'${esc(f)}',Cairo">${flags.includes('a')?'نص Aa':'Aa'}</small></button>`).join('');fontObserver=new IntersectionObserver(es=>es.forEach(en=>{if(en.isIntersecting){const f=en.target.dataset.font;document.fonts.load(`400 20px "${f}"`).catch(()=>{});fontObserver.unobserve(en.target);}}),{root:host,rootMargin:'100px'});host.querySelectorAll('[data-font]').forEach(el=>fontObserver.observe(el));};
+  sheet(lang==='en'?'Choose font':'اختار الخط',`<input id="fontQ" class="stq" type="search" placeholder="${lang==='en'?'Search fonts':'ابحث عن خط'}"><div class="txanims">${[['all',lang==='en'?'All':'الكل'],['ar',lang==='en'?'Arabic':'عربي'],['en',lang==='en'?'English':'إنجليزي']].map(([m,l])=>`<button data-fmode="${m}">${l}</button>`).join('')}</div><div id="fontRows" class="fontrows"></div>`);
+  let searchTimer; drawRows();$('#fontQ').oninput=e=>{clearTimeout(searchTimer);const value=e.target.value;searchTimer=setTimeout(()=>{q=value;drawRows();},150);};$('#shB').onclick=e=>{const modeBtn=e.target.closest('[data-fmode]'), b=e.target.closest('[data-font]');if(modeBtn){mode=modeBtn.dataset.fmode;drawRows();return;}if(!b)return;draft.style={...MaqtoTextStyles.textDefaults(false),...draft.style,size:draft.style?.size||110,font:b.dataset.font};if(draft.edit)draft.edit.style=draft.style;draw();textSheet(draft.edit,draft);};
+  $('#shOk').onclick=()=>textSheet(draft.edit,draft); // back without picking keeps the draft
+}
+function textAnimSheet(it) {
+  const A=MaqtoTextAnims, baseIn=['none','fade','slideUp','slideDown','slideLeft','slideRight','pop','zoomIn','grow','drop','rotateIn','spin','wipe','type','wordPop','wordFade','wordRise'], baseOut=['none','fade','slideUp','slideDown','slideLeft','slideRight','shrink','zoomOut','rotateOut','sink','wipe','typeErase'], loops=['none','pulse','float','shake','swing','heartbeat','wave','flicker','jelly','bounce','tada','tilt','zoomBeat','jitter','breathe','blink','spinLoop','hop','wiggle','orbit','popBeat','rock'];
+  const all={in:[...new Set([...baseIn,...Object.keys(A.IN),...Object.keys(A.WORD_IN)])],out:[...new Set([...baseOut,...Object.keys(A.OUT),...Object.keys(A.WORD_OUT)])],loop:loops}; let sub='in',cat='basic';
+  const catalog={in:{...A.IN,...A.WORD_IN},out:{...A.OUT,...A.WORD_OUT}};
+  const title=id=>{const L=MaqtoI18n[lang==='en'?'en':'ar']||{};return L['an_'+id]||(id==='none'?(lang==='en'?'None':'بدون'):A.name(id,lang==='en'?'en':'ar')||id);};
+  const key={in:'anim',out:'out',loop:'loop'};
+  const content=()=>{const cats=['basic',...(sub==='loop'?[]:A.CATS)].filter(c=>all[sub].some(id=>(catalog[sub]?.[id]?.cat||'basic')===c));if(!cats.includes(cat))cat='basic';const ids=all[sub].filter(id=>(catalog[sub]?.[id]?.cat||'basic')===cat);return `<div class="txanims">${['in','out','loop'].map(s=>`<button data-as="${s}" aria-pressed="${s===sub}">${lang==='en'?({in:'In',out:'Out',loop:'Loop'}[s]):({in:'دخول',out:'خروج',loop:'مستمر'}[s])}</button>`).join('')}</div><div class="txanims">${cats.map(c=>`<button data-ac="${c}" aria-pressed="${cat===c}">${c==='basic'?(lang==='en'?'Basic':'أساسي'):A.catName(c,lang==='en'?'en':'ar')}</button>`).join('')}</div><div class="txstyles" id="txAnimList">${ids.map(id=>`<button class="txstyle" data-aid="${id}" aria-pressed="${(it[key[sub]]||'none')===id}">${title(id)}</button>`).join('')}</div>`;};
+  sheet(lang==='en'?'Animations':'حركات',content());
+  $('#shB').onclick=e=>{const tab=e.target.closest('[data-as]'),cb=e.target.closest('[data-ac]');if(tab){sub=tab.dataset.as;$('#shB').innerHTML=content();return;}if(cb){cat=cb.dataset.ac;$('#shB').innerHTML=content();return;}const b=e.target.closest('[data-aid]');if(!b)return;snap();it[key[sub]]=b.dataset.aid;if(sub==='in'&&!it.inDur)it.inDur=.5;if(sub==='out'&&!it.outDur)it.outDur=.4;draw();};
 }
 function audioSheet() {
   const L = [['mic', 'تسجيل صوتك', 'سجّل تعليق على الفيديو'], ['share', 'من ملفاتك', 'MP3 أو صوت من فيديو']];
@@ -1167,8 +1223,8 @@ const TR_BASIC = [
   ['glitch', 'float k=sin(PI*p),b=h1(vec2(floor(u.y*24.),floor(p*20.)));vec2 o=vec2((b-.5)*.2*k*step(.6,b),0.);vec4 c=X(u+o,p);c.r=X(u+o+vec2(.012*k,0.),p).r;return c;'],
 ];
 const TR_HOT = ['lensIn', 'whipL', 'spinZoom', 'glitchBlock', 'flash', 'cubeL', 'swirl', 'leakWarm', 'gallery', 'tiles', 'snap', 'burn', 'shakeCam', 'heart', 'torn', 'rgbSplit', 'fade', 'slideL'];
-const TR_OLD = { 'تلاشي': 'fade', 'انزلاق': 'slideL', 'تكبير': 'zoomIn', 'دوران': 'spin', 'وميض': 'white', 'ضبابية': 'blurMix', 'مسح': 'wipeL' }; // projects made before the full library
-const trId = v => v && (TR_OLD[v] || v);
+const TR_OLD = { 'تلاشي': 'fade', 'انزلاق': 'slideL', 'تكبير': 'zoomIn', 'دوران': 'spin', 'وميض': 'flash', 'ضبابية': 'fade', 'مسح': 'wipeL' }; // projects made before the full library
+const trId = v => { const id = v && (TR_OLD[v] || v); return id ? (trBody(id) ? id : 'fade') : ''; };
 const trBody = id => { const b = TR_BASIC.find(x => x[0] === id); if (b) return 'vec4 tr(vec2 u){' + b[1] + '}'; const g = MaqtoGLT.LIST.find(x => x[0] === id); return g && g[2]; };
 const trName = id => (MaqtoI18n[lang === 'en' ? 'en' : 'ar'] || {})['tr_' + id] || id;
 const GLX_VS = 'attribute vec2 a;varying vec2 uv0;void main(){uv0=a*.5+.5;gl_Position=vec4(a,0.,1.);}';
@@ -1212,23 +1268,23 @@ const GLX = (() => {
   };
   return { frame };
 })();
-const TRA = document.createElement('canvas'), TRB = document.createElement('canvas');
+const TRA = document.createElement('canvas'), TRB = document.createElement('canvas'), TRM = document.createElement('canvas');
 let trCat = 'hot';
 function transSheet(id) {
   const c = P.items.find(i => i.id === id); if (!c) return; const original = c.trans; let changed = false, committed = false, pick = trId(c.trans) || '';
   const cats = ['hot', 'basic', ...MaqtoGLT.CATS], L = MaqtoI18n[lang === 'en' ? 'en' : 'ar'];
-  const ids = k => k === 'hot' ? TR_HOT : k === 'basic' ? TR_BASIC.map(x => x[0]) : MaqtoGLT.ids.filter(x => MaqtoGLT.cat[x] === k);
-  const card = k => `<button aria-pressed="${k === pick}" data-n="${k}"><span class="sw">${MaqtoGLT.cat[k] ? `<img loading="lazy" src="trstill/${k}.jpg" alt="">` : ico(k ? 'trans' : 'x')}</span>${k ? trName(k) : 'بدون'}</button>`;
+  const ids = k => (k === 'hot' ? TR_HOT : k === 'basic' ? TR_BASIC.map(x => x[0]) : MaqtoGLT.ids.filter(x => MaqtoGLT.cat[x] === k)).filter(x => trBody(x));
+  const card = k => `<button aria-pressed="${k === pick}" data-n="${k}"><span class="sw">${MaqtoGLT.cat[k] ? `<img loading="lazy" src="trstill/${k}.jpg" alt="">` : ico(k ? 'trans' : 'x')}</span>${k ? trName(k) : (lang === 'en' ? 'None' : 'بدون')}</button>`;
   const grid = () => `<div class="opts4">${card('')}${ids(trCat).map(card).join('')}</div>`;
-  sheet('انتقال', `<div class="trcats">${cats.map(k => `<button data-c="${k}" aria-pressed="${k === trCat}">${L['trc_' + k] || k}</button>`).join('')}</div><div class="trgrid" id="trG">${grid()}</div><label class="chk"><input type="checkbox" id="trAll">تطبيق على كل الكليبات</label>`, () => {
+  sheet('انتقال', `<div class="trcats">${cats.map(k => `<button data-c="${k}" aria-pressed="${k === trCat}">${L['trc_' + k] || k}</button>`).join('')}</div><div class="trgrid" id="trG">${grid()}</div><label>${lang === 'en' ? 'Duration' : 'المدة'} <input id="trDur" type="range" min="0.2" max="2" step="0.05" value="${c.trDur || TD}"></label><label class="chk"><input type="checkbox" id="trAll">${lang === 'en' ? 'Apply to all' : 'تطبيق على الكل'}</label>`, () => {
     const all = $('#trAll').checked, v = P.items.filter(i => i.lane === 'v').slice(0, -1);
-    const targets = all ? v : [c], next = pick || null, differs = targets.some(i => i.trans !== next);
-    if (differs) { c.trans = original; snap(); targets.forEach(i => i.trans = next); }
+    const targets = all ? v : [c], next = pick || null, differs = targets.some(i => i.trans !== next), durationChanged = targets.some(i => i.trDur !== +$('#trDur').value);
+    if (differs || durationChanged || changed) { c.trans = original; snap(); targets.forEach(i => { i.trans = next; i.trDur = +$('#trDur').value; }); }
     committed = true; toast(!pick ? 'اتشال الانتقال' : `انتقال ${trName(pick)}${all ? ' على الكل' : ''}`); render();
   });
   $('#shB').querySelector('.trcats').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; trCat = b.dataset.c; $('#shB').querySelectorAll('[data-c]').forEach(x => x.setAttribute('aria-pressed', x === b)); $('#trG').innerHTML = grid(); $('#trG').scrollTop = 0; };
   transCancel = () => { if (!committed && changed) { c.trans = original; draw(); } };
-  $('#trG').onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; pick = b.dataset.n; changed = true; $('#trG').querySelectorAll('[data-n]').forEach(x => x.setAttribute('aria-pressed', x === b)); c.trans = pick || null; t = c.start + dur(c) + TD * .45; draw(); }; // shows the middle of it at once
+  $('#trG').onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; pick = b.dataset.n; changed = true; $('#trG').querySelectorAll('[data-n]').forEach(x => x.setAttribute('aria-pressed', x === b)); c.trans = pick || null; t = c.start + dur(c) + (c.trDur || TD) * .45; draw(); };
   t = Math.max(0, c.start + dur(c) + TD * .45); sc.scrollLeft = t * pps; draw();
 }
 const STICK = [['star', 'نجمة'], ['heart', 'قلب'], ['badge', 'جديد'], ['arrow', 'سهم'], ['burst', 'عرض'], ['ring', 'دايرة']];
@@ -1256,15 +1312,20 @@ function stickerSheet() {
     snap(); P.items.push({ id: uid++, lane: freeLane('t', t, 2.5), kind: 'sticker', st: k, name: sh ? sh[1] : k.startsWith('i:') ? k.slice(2) : k, start: t, base: 2.5, speed: 1 }); closeSheet(); toast('اتضاف الستيكر'); render(); };
 }
 const FILTERS = [['بدون', 'none'], ['دافي', 'sepia(.35) saturate(1.3) brightness(1.05)'], ['سينما', 'contrast(1.25) saturate(.8) brightness(.9)'], ['أبيض وأسود', 'grayscale(1) contrast(1.1)'], ['حيوي', 'saturate(1.7) contrast(1.05)'], ['بارد', 'hue-rotate(-18deg) saturate(1.1) brightness(1.03)'], ['فيلم قديم', 'sepia(.6) contrast(.9) brightness(1.05)'], ['ليل', 'brightness(.75) contrast(1.2) hue-rotate(10deg)']];
-const fcss = () => (FILTERS.find(f => f[0] === P.filter) || FILTERS[0])[1]; // projects made before the desktop library
+const fcss = () => P?.filter && !MaqtoShared.PRESETS[P.filter] ? P.filter : 'none'; // preserve unrecognized legacy project-wide CSS filters
 const FL_HOT = ['warm', 'cool', 'vivid', 'tealOrange', 'clear', 'glow', 'rosy', 'softSkin', 'goldFilm', 'moody', 'blockbuster', 'bw', 'noir', 'faded', 'seventies', 'sunset', 'peachy', 'lofi'];
 const FX_HOT = ['shake', 'zoomPulse', 'glitch', 'rgbSplit', 'vhs', 'blur', 'bounce', 'earthquake', 'zoomIn', 'mirror', 'oldFilm', 'strobe', 'swirl', 'grain', 'vignette', 'flash'];
 let flCat = 'hot', fxCat = 'hot';
 // the frame under the playhead, small, for the cards
 function snapFrame(raw) { // raw: frame without the project filter, so filter cards don't stack on it
-  const f = raw && P && P.filter, c = document.createElement('canvas'), h = 120; if (f) { P.filter = null; paint(cx, cv.width, cv.height); }
+  const c = document.createElement('canvas'), h = 120;
+  if (raw && P && (P.filter || activeFilters().length)) {
+    const f = P.filter, layers = activeFilters(), saved = layers.map(i => i.filter);
+    try { P.filter = null; layers.forEach(i => { i.filter = 'none'; }); paint(cx, cv.width, cv.height); }
+    finally { P.filter = f; layers.forEach((i, k) => { i.filter = saved[k]; }); paint(cx, cv.width, cv.height); }
+  }
   c.width = Math.round(h * cv.width / cv.height) || 68; c.height = h; c.getContext('2d').drawImage(cv, 0, 0, c.width, c.height);
-  if (f) { P.filter = f; paint(cx, cv.width, cv.height); } return c; }
+  return c; }
 function cardsDraw(box, src, one) { // one(id) -> [L, F]; a few cards per frame so the sheet opens at once
   const L = [...box.querySelectorAll('canvas[data-id]')]; let k = 0;
   const step = () => { if (!box.isConnected) return; for (const e = k + 8; k < Math.min(e, L.length); k++) { const c = L[k], [lu, F] = one(c.dataset.id); c.width = src.width; c.height = src.height;
@@ -1281,12 +1342,19 @@ function libSheet(title, cats, catName, ids, cur, name, one, pickFn) {
   $('#shB').querySelector('.trcats').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; cat = cats.set(b.dataset.c); $('#shB').querySelectorAll('[data-c]').forEach(x => x.setAttribute('aria-pressed', x === b)); grid(); };
   $('#trG').onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; $('#trG').querySelectorAll('[data-n]').forEach(x => x.setAttribute('aria-pressed', x === b)); pickFn(b.dataset.n); };
 }
-function filterSheet() {
+function filterSheet(target = null) {
   const S = MaqtoShared, L = MaqtoI18n[lang === 'en' ? 'en' : 'ar'] || {}, cats = ['hot', ...new Set(Object.values(S.PRESETS).map(p => p.cat).filter(Boolean))];
+  let existing = target?.kind === 'filter' ? target : null;
   libSheet('فلاتر', { list: cats, cur: flCat, set: c => flCat = c, raw: true }, k => L['flc_' + k] || k,
-    k => (k === 'hot' ? FL_HOT : Object.keys(S.PRESETS).filter(p => S.PRESETS[p].cat === k)).filter(p => S.PRESETS[p]), () => preId(), flName,
+    k => (k === 'hot' ? FL_HOT : Object.keys(S.PRESETS).filter(p => S.PRESETS[p].cat === k)).filter(p => S.PRESETS[p]), () => { const p = preId(); return p === 'none' ? '' : p; }, flName,
     id => [lutOf(id, '', 9), null],
-    id => { P.filter = id || null; draw(); saveProjects(); }); // undo history holds the clips only, not the filter
+    id => {
+      if (existing) { snap(); existing.filter = id || 'none'; }
+      else if (id) { const v = target || P.items.find(i => i.lane === 'v' && t >= i.start && t < i.start + dur(i)), start = v ? v.start : t, span = v ? dur(v) : 3; snap(); existing = { id: uid++, lane: freeLane('e', start, span), kind: 'filter', filter: id, amount: 1, name: 'فلتر', start, base: span, speed: 1 }; P.items.push(existing); toast('اتضاف فلتر ' + flName(id)); }
+      render(); // render() ends in draw(), so the preview updates live with every tap
+    });
+  const range = document.createElement('label'); range.innerHTML = `${lang === 'en' ? 'Intensity' : 'شدة الفلتر'} <input type="range" min="0" max="1" step="0.01" value="${existing?.amount ?? 1}">`;
+  $('#shB').append(range); const intensity=range.querySelector('input'); let intensitySnapped=false; intensity.onpointerdown=()=>{if(existing&&!intensitySnapped){snap();intensitySnapped=true;}}; intensity.oninput = e => { if (existing) { if(!intensitySnapped){snap();intensitySnapped=true;} existing.amount = +e.target.value; draw(); saveProjects(); } };
 }
 function fxSheet(k) {
   if (k !== 'anim') { const S = MaqtoShared, L = MaqtoI18n[lang === 'en' ? 'en' : 'ar'] || {}, en = lang === 'en';
@@ -1295,11 +1363,16 @@ function fxSheet(k) {
       id => [null, S.fxVals({ fx: { id, a: .5 }, dur: 2 }, .4, 120, 120)],
       id => { closeSheet(); if (!id) return; snap(); P.items.push({ id: uid++, lane: freeLane('e', t, 2), kind: 'fx', fx: { id, a: .5 }, name: fxName(id), start: t, base: 2, speed: 1 }); toast('اتضاف تأثير ' + fxName(id) + ' في مسار لوحده'); render(); });
   }
-  const L = k === 'anim' ? ['دخول بتكبير', 'دخول من تحت', 'نبض', 'خروج بتلاشي'] : ['اهتزاز', 'زووم بطيء', 'وميض', 'ضبابية', 'إضاءة', 'حبوب فيلم', 'مرآة', 'أبيض وأسود'];
+  if(k==='anim') return clipAnimSheet(cur()||vAt());
+  const L = ['اهتزاز', 'زووم بطيء', 'وميض', 'ضبابية', 'إضاءة', 'حبوب فيلم', 'مرآة', 'أبيض وأسود'];
   sheet(k === 'anim' ? 'حركات' : 'تأثيرات', `<div class="opts4">${L.map(n => `<button data-n="${n}"><span class="sw">${ico(k === 'anim' ? 'anim' : 'fx')}</span>${n}</button>`).join('')}</div>`);
   $('#shB').onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; closeSheet();
     if (k === 'anim') return toast('اتطبق: ' + b.dataset.n);
     snap(); P.items.push({ id: uid++, lane: freeLane('e', t, 2), kind: 'fx', name: b.dataset.n, start: t, base: 2, speed: 1 }); toast('اتضاف تأثير ' + b.dataset.n + ' في مسار لوحده'); render(); };
+}
+function clipAnimSheet(it){if(!it)return;let sub='in',cat='basic';const key={in:'anim',out:'out',loop:'loop'}, all={in:Object.keys(MaqtoShared.VA_IN),out:Object.keys(MaqtoShared.VA_OUT),loop:Object.keys(MaqtoShared.VA_LOOP)}, names=new Map(MaqtoAnims.NAMES.map(([id,ar,en])=>[id,lang==='en'?en:ar]));
+ const content=()=>{const cats=['basic',...MaqtoAnims.CATS.map(x=>x[0])].filter(c=>all[sub].some(id=>(MaqtoAnims.CAT[id]||'basic')===c));if(!cats.includes(cat))cat='basic';return `<div class="txanims">${['in','out','loop'].map(s=>`<button data-as="${s}" aria-pressed="${sub===s}">${lang==='en'?({in:'In',out:'Out',loop:'Loop'}[s]):({in:'دخول',out:'خروج',loop:'مستمر'}[s])}</button>`).join('')}</div><div class="txanims">${cats.map(c=>`<button data-ac="${c}" aria-pressed="${cat===c}">${c==='basic'?(lang==='en'?'Basic':'أساسي'):(MaqtoAnims.CATS.find(x=>x[0]===c)?.[lang==='en'?2:1]||c)}</button>`).join('')}</div><div class="fontrows"><button class="fontrow" data-anim="none">${lang==='en'?'None':'بدون'}</button>${all[sub].filter(id=>(MaqtoAnims.CAT[id]||'basic')===cat).map(id=>`<button class="fontrow" data-anim="${id}">${esc(names.get(id)||id)}</button>`).join('')}</div>${sub!=='loop'&&it[key[sub]]&&it[key[sub]]!=='none'?`<label>${lang==='en'?'Duration':'المدة'}<input id="clipAnimDur" type="range" min="0.1" max="3" step="0.05" value="${it[sub==='in'?'inDur':'outDur']|| (sub==='in'?.5:.4)}"></label>`:''}`;};
+ sheet(lang==='en'?'Clip motion':'حركة الصور',content());$('#shB').onclick=e=>{const t=e.target.closest('[data-as]'),c=e.target.closest('[data-ac]'),b=e.target.closest('[data-anim]');if(t){sub=t.dataset.as;$('#shB').innerHTML=content();return;}if(c){cat=c.dataset.ac;$('#shB').innerHTML=content();return;}if(!b)return;snap();it[key[sub]]=b.dataset.anim;if(sub!=='loop'&&b.dataset.anim!=='none')it[sub==='in'?'inDur':'outDur']=it[sub==='in'?'inDur':'outDur']|| (sub==='in'?.5:.4);draw();$('#shB').innerHTML=content();};let animDurSnapped=false;$('#shB').onpointerdown=e=>{if(e.target.id==='clipAnimDur'&&!animDurSnapped){snap();animDurSnapped=true;}};$('#shB').oninput=e=>{if(e.target.id==='clipAnimDur'){if(!animDurSnapped){snap();animDurSnapped=true;}it[sub==='in'?'inDur':'outDur']=+e.target.value;draw();saveProjects();}};
 }
 function bgSheet() { // the main video fits inside the frame, the space around it gets a colour or a blurred copy of the video
   const L = [['', 'ملء الكادر'], ['blur', 'ضبابية'], ['#000000', 'أسود'], ['#ffffff', 'أبيض'], ['#5cd3c6', 'تيل'], ['#f4c542', 'أصفر'], ['#e5484d', 'أحمر'], ['#1f3a8a', 'كحلي']];
@@ -1312,9 +1385,9 @@ function ratioSheet() {
   sheet('المقاس', `<div class="opts4">${L.map(([v, n, s]) => `<button aria-pressed="${P.ar === v}" data-v="${v}"><span class="sw"><span style="aspect-ratio:${v};height:${v === '16/9' ? 34 : 48}%;border:2px solid currentColor;border-radius:4px"></span></span>${n}<small style="color:var(--dim);font-size:10px">${s}</small></button>`).join('')}</div>`);
   $('#shB').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; P.ar = b.dataset.v; saveProjects(); capsP = null; $('#frame').style.setProperty('--ar', P.ar); fitCanvas(); $('#shB').querySelectorAll('[data-v]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
 }
-function cutoutRun() {
-  if (!REAL) return needClip(c => {}, 'اتشالت الخلفية من الكليب');
-  const c = cur() && isVis(cur().lane) ? cur() : vAt(); if (!c) return toast('ضيف كليب الأول');
+function cutoutRun(target = null) {
+  const c = target || (cur() && isVis(cur().lane) ? cur() : vAt()); if (!c) return toast('ضيف كليب الأول');
+  if (!REAL) return toast(`اتشالت الخلفية من ${c.name || 'الكليب'}`);
   if (busy.has('cutout')) return toast('لسه شغّال…');
   if (c.cut) { snap(); delete c.cut; MKC.delete(c.id); renderDock(); render(); return toast('رجعت الخلفية'); }
   const m = media(c.mid); if (!m || !m.el || (m.kind !== 'video' && m.kind !== 'photo')) return toast('اختار فيديو أو صورة');
@@ -1360,9 +1433,9 @@ function stabAt(v, want) {
   const s = v.stab, n = s.dx.length, f = Math.max(0, Math.min(n - 1, (want - s.t0) * s.fps)), i = Math.floor(f), j = Math.min(n - 1, i + 1), u = f - i;
   return { x: s.dx[i] + (s.dx[j] - s.dx[i]) * u, y: s.dy[i] + (s.dy[j] - s.dy[i]) * u, z: s.z };
 }
-function stabRun() {
-  if (!REAL) return needClip(c => {}, 'الكليب اتثبت');
-  const c = cur() && isVis(cur().lane) ? cur() : vAt(); if (!c) return toast('ضيف كليب الأول');
+function stabRun(target = null) {
+  const c = target || (cur() && isVis(cur().lane) ? cur() : vAt()); if (!c) return toast('ضيف كليب الأول');
+  if (!REAL) return toast(`${c.name || 'الكليب'} اتثبت`);
   if (busy.has('stab')) return toast('لسه شغّال…');
   if (c.stab) { snap(); delete c.stab; renderDock(); render(); return toast('رجع زي ما كان'); }
   const m = media(c.mid); if (!m || m.kind !== 'video') return toast('اختار فيديو');
@@ -1412,9 +1485,9 @@ async function stabReal(c, m, bar, proj0, run) {
   closeSheet(); toast('الكليب اتثبت'); renderDock(); render();
 }
 // smooth slow motion: RIFE on the phone makes the frames between each pair, the clip switches to that new, longer video (no sound); undo switches back
-function slowRun() {
-  if (!REAL) return needClip(c => { snap(); c.speed = .5; }, 'حركة بطيئة ناعمة 0.5x');
-  const c = cur() && isVis(cur().lane) ? cur() : vAt(); if (!c) return toast('ضيف كليب الأول');
+function slowRun(target = null) {
+  const c = target || (cur() && isVis(cur().lane) ? cur() : vAt()); if (!c) return toast('ضيف كليب الأول');
+  if (!REAL) { snap(); c.speed = .5; render(); return toast(`حركة بطيئة: ${c.name || 'الكليب'}`); }
   if (busy.has('slow')) return toast('لسه شغّال…');
   if (c.slowFrom) { snap(); Object.assign(c, c.slowFrom); delete c.slowFrom; renderDock(); render(); return toast('رجع زي ما كان'); }
   const m = media(c.mid); if (!m || m.kind !== 'video') return toast('اختار فيديو');
@@ -1464,8 +1537,8 @@ async function slowReal(c, m, F, bar, proj0, run) {
   Object.assign(c, { mid: nm.id, off: 0, base: nm.dur, speed: 1 }); delete c.cut; delete c.stab; MKC.delete(c.id); // masks and the steady path belong to the old frames
   closeSheet(); toast('بقى بطيء وناعم'); renderDock(); render();
 }
-function stemsRun() {
-  const src = cur() && laneKind(cur()) !== 't' ? cur() : vAt(); if (!src) return toast('ضيف كليب الأول');
+function stemsRun(target = null) {
+  const src = target || (cur() && laneKind(cur()) !== 't' ? cur() : vAt()); if (!src) return toast('ضيف كليب الأول');
   sheet('فصل الأصوات', `<div class="list"><button disabled><span class="ic2">${ico('stems')}</span><span><b id="stL">بنفصل الصوت لـ 3 مسارات</b><span>كلام · موسيقى · مؤثرات</span></span></button></div><div class="prog"><i></i></div>`);
   const bar = p => { const b = $('#shB .prog i'); if (b) b.style.width = Math.round(p * 100) + '%'; };
   const NM = [['كلام', '--voice'], ['موسيقى', '--audio'], ['مؤثرات', '--tx']];
@@ -1644,7 +1717,32 @@ function lutOf(pre, css, n = 33) {
   if (LUTS.size > 40) LUTS.delete(LUTS.keys().next().value);
   LUTS.set(key, L); return L;
 }
-const preId = () => P.filter && P.filter !== 'none' && MaqtoShared.PRESETS[P.filter] ? P.filter : '';
+const activeFilters = () => P.items.filter(i => i.kind === 'filter' && t >= i.start && t < i.start + dur(i)).sort((a,b) => num(a.lane)-num(b.lane));
+const preId = () => activeFilters().at(-1)?.filter || '';
+const lutWarned = new Set(); // one console.warn per bad filter id, then that layer is skipped every frame
+function lutAmount(L, a) { // blend a baked table toward identity for the intensity slider; the cached table is never mutated
+  if (!L || !(a < 1)) return L;
+  if (!(a > 0)) return null;
+  const { arr, n } = L, d = n - 1 || 1, out = new Float32Array(arr.length), rest = 1 - a;
+  for (let k = 0, o = 0; k < arr.length / 3; k++, o += 3) { // bake order is b,g,r with r fastest, so r = k%n, g = (k/n)%n, b = (k/nn)%n
+    out[o] = arr[o] * a + (k % n) / d * rest;
+    out[o + 1] = arr[o + 1] * a + (Math.floor(k / n) % n) / d * rest;
+    out[o + 2] = arr[o + 2] * a + (Math.floor(k / (n * n)) % n) / d * rest;
+  }
+  return { arr: out, n };
+}
+function filterLut(i) { // one timeline filter layer -> its LUT (with intensity), or null to skip; never throws
+  try {
+    if (!i || !i.filter || i.filter === 'none' || !MaqtoShared.PRESETS[i.filter]) return null;
+    const raw = +i.amount, a = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 1;
+    if (a <= 0) return null;
+    return lutAmount(lutOf(i.filter, '', 9), a);
+  } catch (e) {
+    const k = (i && i.filter) || '?';
+    if (!lutWarned.has(k)) { lutWarned.add(k); console.warn('filter layer skipped', k, e); }
+    return null;
+  }
+}
 const flName = id => { const p = MaqtoShared.PRESETS[id] || {}; return (MaqtoI18n[lang === 'en' ? 'en' : 'ar'] || {})['p_' + id] || (lang === 'en' ? p.en : p.ar) || id; };
 const fxName = id => { const g = MaqtoShared.FXG.find(f => f.id === id), L = MaqtoI18n[lang === 'en' ? 'en' : 'ar'] || {}; return L['fx_' + id] || (g && (lang === 'en' ? g.en : g.ar)) || id; };
 let BLC = null, BL2 = null, CO = null;
@@ -1688,10 +1786,10 @@ function look(x, css, soft, X, Y, w, h, fx = []) {
     b.width = bw; b.height = bh; const g = b.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(x.canvas, x0, y0, x1 - x0, y1 - y0, 0, 0, bw, bh);
     x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.imageSmoothingQuality = 'high'; x.drawImage(b, x0, y0, x1 - x0, y1 - y0); x.restore();
   }
-  const L = lutOf(preId(), css || ''), F = fx.map(i => MaqtoShared.fxVals({ fx: i.fx, dur: dur(i) }, t - i.start, x1 - x0, y1 - y0));
-  if (FXGL && (L || F.length)) {
+  const FL = activeFilters().map(filterLut).filter(Boolean), L = lutOf('', css || ''), F = fx.map(i => MaqtoShared.fxVals({ fx: i.fx, dur: dur(i) }, t - i.start, x1 - x0, y1 - y0));
+  if (FXGL && (FL.length || L || F.length)) {
     x.save(); x.setTransform(1, 0, 0, 1, 0, 0);
-    try { for (let k = 0; k < Math.max(1, F.length); k++) x.drawImage(FXGL(x.canvas, [x0, y0, x1 - x0, y1 - y0], x1 - x0, y1 - y0, k ? null : L, F[k], t - (fx[k] ? fx[k].start : 0)), x0, y0); x.restore(); return; }
+    try { for (const lut of [...FL, ...(L ? [L] : [])]) x.drawImage(FXGL(x.canvas, [x0, y0, x1 - x0, y1 - y0], x1 - x0, y1 - y0, lut, null, 0), x0, y0); for (let k = 0; k < Math.max(1, F.length); k++) x.drawImage(FXGL(x.canvas, [x0, y0, x1 - x0, y1 - y0], x1 - x0, y1 - y0, null, F[k], t - (fx[k] ? fx[k].start : 0)), x0, y0); x.restore(); return; }
     catch (e) { x.restore(); console.warn('fxgl', e); }
   }
   if (FXGL && (x === cx || x === cx2)) return; // live preview uses WebGL whenever available
@@ -1700,7 +1798,7 @@ function look(x, css, soft, X, Y, w, h, fx = []) {
   for (let p = 0; p < d.length; p += 4) { const r = d[p], gg = d[p + 1], bb = d[p + 2]; d[p] = a * r + b * gg + c * bb + e; d[p + 1] = f * r + g * gg + k * bb + l; d[p + 2] = m * r + n * gg + o * bb + q; } // Uint8ClampedArray clamps
   x.putImageData(im, x0, y0);
 }
-function scene(x, W, H, v, lt) {
+function sceneRaw(x, W, H, v, lt) {
   if (v.freeze) lt = 0;
   const m = media(v.mid);
   if (m && m.el) { // real photo / video: cover the box, seek the file to this moment
@@ -1744,6 +1842,17 @@ function scene(x, W, H, v, lt) {
     x.fillStyle = `hsl(${v.h + 150} 40% 20% / .55)`; x.beginPath(); x.moveTo(0, H * .78); x.lineTo(W * .35, H * .55); x.lineTo(W * .62, H * .7); x.lineTo(W, H * .5); x.lineTo(W, H); x.lineTo(0, H); x.fill(); x.restore();
   }
 }
+
+const mobileClipLayer=document.createElement('canvas');
+function scene(x,W,H,v,lt){
+ const it={...v,type:'clip',anim:v.anim||null,out:v.out||null,loop:v.loop||null,dur:dur(v)};
+ const d=MaqtoShared.vaDelta(it,lt), fx=MaqtoShared.vaFx(it,lt), tf=tfOf(v);
+ x.save();x.globalAlpha*=d.o;x.translate(W/2+d.dx*W,H/2+d.dy*H);x.rotate(d.r*Math.PI/180);x.scale(d.s,d.s);x.translate(-W/2,-H/2);
+ if(fx&&window.MaqtoFx){if(mobileClipLayer.width!==W||mobileClipLayer.height!==H){mobileClipLayer.width=W;mobileClipLayer.height=H;}const g=mobileClipLayer.getContext('2d');g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,W,H);sceneRaw(g,W,H,v,lt);MaqtoFx.draw(x,mobileClipLayer,{x:0,y:0,w:W,h:H,r:(v.rot||0)},fx);}
+ else sceneRaw(x,W,H,v,lt);
+ x.restore();
+}
+
 function drawSticker(x, k, cx0, cy, r) {
   x.save(); x.translate(cx0, cy); x.lineWidth = r * .12; x.strokeStyle = '#0b1a18';
   if (k.startsWith('i:')) { // desktop line icon (24x24 grid), white with a soft shadow
@@ -1779,15 +1888,15 @@ function paint(x, W, H) {
     x.translate(mx, my); x.scale(f.s * (v.flip ? -1 : 1), f.s); x.rotate((v.rot || 0) * Math.PI / 180);
     if (v.crop) { x.beginPath(); x.rect(-cw / 2, -ch / 2, cw, ch); x.clip(); }
     x.translate(-W / 2, -H / 2);
-    const k = vs.indexOf(v), prev = vs[k - 1], into = t - v.start, tid = prev && !prev.hide && trId(prev.trans), td = Math.min(TD, dur(v));
+    const k = vs.indexOf(v), prev = vs[k - 1], into = t - v.start, tid = prev && !prev.hide ? trId(prev.trans) : '', td = Math.min(prev?.trDur || TD, dur(v), prev ? dur(prev) : TD);
     let done = false;
     if (tid && into < td) { // the outgoing clip's last frame and this clip, mixed by the transition's shader
+      const w = Math.max(2, Math.round(W)), h = Math.max(2, Math.round(H));
       try {
-        const w = Math.max(2, Math.round(W)), h = Math.max(2, Math.round(H));
         for (const [cv2, it, lt] of [[TRA, prev, dur(prev) - .001], [TRB, v, Math.min(into, dur(v) - .001)]]) { if (cv2.width !== w || cv2.height !== h) { cv2.width = w; cv2.height = h; } scene(cv2.getContext('2d'), w, h, it, lt); }
         if (!(XP && XP.rec)) x.drawImage(GLX.frame(tid, TRA, TRB, into / td), 0, 0, W, H);
         done = true;
-      } catch (e) { console.warn('transition', tid, e); }
+      } catch (e) { console.warn('transition fallback', tid, e); if (TRM.width !== w || TRM.height !== h) { TRM.width = w; TRM.height = h; } const f = TRM.getContext('2d'), q = Math.max(0, Math.min(1, into / td)); f.clearRect(0, 0, w, h); f.globalAlpha = 1; f.drawImage(TRA, 0, 0); f.globalAlpha = q; f.drawImage(TRB, 0, 0); f.globalAlpha = 1; x.drawImage(TRM, 0, 0, W, H); done = true; }
     }
     if (!done) scene(x, W, H, v, Math.min(t - v.start, dur(v) - .001));
   }
@@ -1801,12 +1910,13 @@ function paint(x, W, H) {
     const ccx = W * (.5 + (k % 2 ? .13 : -.13) + f.x), ccy = H * (.3 + f.y) + (k - 1) * H * .07, ox = ccx - w / 2, oy = ccy - h / 2;
     if (rec) BX.push({ id: o.id, x: ox, y: oy, w, h });
     if (!o.cut) { x.fillStyle = 'rgba(0,0,0,.35)'; x.beginPath(); x.roundRect(ox + W * .012, oy + W * .018, w, h, rr); x.fill(); }
-    x.save(); x.beginPath(); x.roundRect(ox, oy, w, h, rr); x.clip(); x.translate(ccx, ccy); x.rotate((o.rot || 0) * Math.PI / 180); x.scale(o.flip ? -1 : 1, 1); x.translate(-w0 / 2, -h0 / 2); scene(x, w0, h0, o, t - o.start); x.restore(); look(x, flt, soft, ox, oy, w, h);
+    x.save(); x.beginPath(); x.roundRect(ox, oy, w, h, rr); x.clip(); x.translate(ccx, ccy); x.rotate((o.rot || 0) * Math.PI / 180); x.scale(o.flip ? -1 : 1, 1); x.translate(-w0 / 2, -h0 / 2); scene(x, w0, h0, o, t - o.start); x.restore(); look(x, flt, soft, ox, oy, w, h, fxi);
     if (!o.cut) { x.strokeStyle = 'rgba(255,255,255,.85)'; x.lineWidth = W * .006; x.beginPath(); x.roundRect(ox, oy, w, h, rr); x.stroke(); }
   }
   for (const o of P.items.filter(i => i.lane[0] === 't' && t >= i.start && t < i.start + dur(i))) {
     const f = tfOf(o);
     if (o.kind === 'sticker') { const r = W * .11 * f.s, sx = W * (.72 + f.x), sy = H * (.22 + f.y); drawSticker(x, o.st, sx, sy, r); if (rec) BX.push({ id: o.id, x: sx - r, y: sy - r, w: r * 2, h: r * 2 }); continue; }
+    if (o.style || o.anim || o.out || o.loop) { drawMobileText(x,W,H,o,t,f,rec); continue; }
     const cap = o.kind === 'caption', fs = Math.round(W * (cap ? .07 : .085) * f.s);
     x.font = `800 ${fs}px Cairo, system-ui`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.direction = AR_RE.test(T(o.name)) ? 'rtl' : 'ltr';
     const w = x.measureText(T(o.name)).width + W * .1 * f.s, y = H * ((cap ? .7 : .5) + f.y) - (num(o.lane) - 1) * fs * 2;
@@ -1815,6 +1925,155 @@ function paint(x, W, H) {
     else { x.fillStyle = '#5cd3c6'; x.beginPath(); x.roundRect(W / 2 - w / 2, y - fs * .85, w, fs * 1.7, fs * .35); x.fill(); x.fillStyle = '#0b1a18'; x.fillText(T(o.name), W / 2, y + fs * .05); }
     x.restore();
   }
+}
+const textRnd=x=>{const v=Math.sin(x*12.9898+78.233)*43758.5453;return v-Math.floor(v);};
+const textEase=MaqtoShared.EASE;
+const tnum=(x,d=0)=>Number.isFinite(+x)?+x:d;
+const elastic=p=>p<=0?0:p>=1?1:Math.pow(2,-10*p)*Math.sin((p*10-.75)*2*Math.PI/3)+1;
+function textState(it,lt){
+
+  const st = it.style, size = st.size, TAU = Math.PI * 2;
+  const inA = { slide: 'slideUp' }[it.anim] || it.anim || 'none', outA = it.out || 'none', loopA = it.loop || 'none';
+  const inD = tnum(it.inDur, 0.5), outD = Math.min(tnum(it.outDur, 0.4), it.dur), len = it.text.length;
+  let alpha = 1, dx = 0, dy = 0, sc = 1, sx = 1, sy = 1, rot = 0, chars = Infinity, wipe = 1, wipeOut = 0, anim = false;
+  const toks = [];
+  const TA = MaqtoTextAnims;
+  if (inA !== 'none' && lt < inD && !/^(type|word)/.test(inA)) {
+    anim = true;
+    const p = MaqtoShared.clamp(lt / inD, 0, 1), e = textEase.out(p);
+    switch (inA) {
+      case 'fade': alpha = e; break;
+      case 'slideUp': alpha = e; dy = (1 - e) * size * 0.8; break;
+      case 'slideDown': alpha = e; dy = -(1 - e) * size * 0.8; break;
+      case 'slideLeft': alpha = e; dx = (1 - e) * size * 1.6; break;
+      case 'slideRight': alpha = e; dx = -(1 - e) * size * 1.6; break;
+      case 'pop': sc = 0.6 + 0.4 * textEase.back(p); alpha = Math.min(1, p * 3); break;
+      case 'zoomIn': sc = 2.2 - 1.2 * e; alpha = e; break;
+      case 'grow': sc = Math.max(0.001, textEase.back(p)); break;
+      case 'drop': dy = -(1 - textEase.bounce(p)) * size * 2; alpha = Math.min(1, p * 4); break;
+      case 'rotateIn': rot = -(1 - e) * Math.PI / 2; sc = 0.5 + 0.5 * e; alpha = e; break;
+      case 'spin': rot = -(1 - e) * TAU; sc = Math.max(0.001, e); break;
+      case 'wipe': wipe = e; break;
+      case 'flipIn': sy = Math.max(0.01, textEase.back(p)); alpha = Math.min(1, p * 3); break;
+      case 'unfold': sx = Math.max(0.01, textEase.back(p)); break;
+      case 'stretchIn': sx = 2.6 - 1.6 * e; sy = 0.6 + 0.4 * e; alpha = e; break;
+      case 'bounceIn': dy = (1 - textEase.bounce(p)) * size * 2; alpha = Math.min(1, p * 4); break;
+      case 'elastic': sc = Math.max(0.01, elastic(p)); break;
+      case 'swingIn': rot = -(1 - textEase.back(p)) * 0.7; alpha = e; break;
+      case 'rollIn': dx = -(1 - e) * size * 3; rot = -(1 - e) * Math.PI; alpha = e; break;
+      case 'jackBox': sc = Math.max(0.01, e); rot = Math.sin(p * Math.PI * 3) * (1 - p) * 0.5; alpha = e; break;
+      case 'blinkIn': alpha = p > 0.85 || [0.15, 0.35, 0.55, 0.7].some((x, i) => p > x && p < x + 0.08 + i * 0.02) ? 1 : 0.08; break;
+      case 'glitchIn': { const q = Math.floor(p * 14), j = (1 - p) * size; dx = (textRnd(q) - 0.5) * j * 1.6; dy = (textRnd(q + 7) - 0.5) * j * 0.3; alpha = textRnd(q + 3) < p + 0.3 ? 1 : 0.2; break; }
+    }
+  }
+  if (inA === 'type') { chars = Math.floor(lt * Math.max(22, len / Math.max(inD, 0.2))); if (chars < len) anim = true; }
+  if (/^word/.test(inA)) {
+    const n = it.text.split(/\s+/).filter(Boolean).length, step = Math.min(0.14, inD / Math.max(1, n)), w = 0.28;
+    if (lt < (n - 1) * step + w) anim = true;
+    toks.push(i => {
+      const q = MaqtoShared.clamp((lt - i * step) / w, 0, 1);
+      if (inA === 'wordDrop') return { a: Math.min(1, q * 4), sc: 1, dy: -(1 - textEase.bounce(q)) * size * 0.9 };
+      if (inA === 'wordZoom') return { a: textEase.out(q), sc: 2.2 - 1.2 * textEase.out(q), dy: 0 };
+      return inA === 'wordPop' ? { a: Math.min(1, q * 3), sc: 0.4 + 0.6 * textEase.back(q), dy: 0 }
+        : inA === 'wordRise' ? { a: textEase.out(q), sc: 1, dy: (1 - textEase.out(q)) * size * 0.6 } : { a: textEase.out(q), sc: 1, dy: 0 };
+    });
+  }
+  if (TA.IN[inA] && lt < inD) {
+    anim = true; const d = TA.IN[inA].f(MaqtoShared.clamp(lt / inD, 0, 1), size, {});
+    alpha *= d.alpha ?? 1; dx += d.dx ?? 0; dy += d.dy ?? 0; sc *= d.sc ?? 1; sx *= d.sx ?? 1; sy *= d.sy ?? 1; rot += d.rot ?? 0; wipe = d.wipe ?? wipe;
+  }
+  if (TA.WORD_IN[inA]) {
+    const n = it.text.split(/\s+/).filter(Boolean).length, step = Math.min(0.14, inD / Math.max(1, n)), w = 0.28;
+    if (lt < (n - 1) * step + w) anim = true;
+    toks.push(i => { const q = MaqtoShared.clamp((lt - i * step) / w, 0, 1), d = TA.WORD_IN[inA].f(q, size, i, n); return { a: d.a ?? 1, sc: d.sc ?? 1, dy: d.dy ?? 0, dx: d.dx ?? 0, rot: d.rot ?? 0 }; });
+  }
+  const r = it.dur - lt;
+  if (TA.OUT[outA] && r < outD) {
+    anim = true; const d = TA.OUT[outA].f(MaqtoShared.clamp(1 - r / outD, 0, 1), size, {});
+    alpha *= d.alpha ?? 1; dx += d.dx ?? 0; dy += d.dy ?? 0; sc *= d.sc ?? 1; sx *= d.sx ?? 1; sy *= d.sy ?? 1; rot += d.rot ?? 0; wipeOut = d.wipeOut ?? wipeOut;
+  }
+  if (TA.WORD_OUT[outA] && r < outD) {
+    const n = it.text.split(/\s+/).filter(Boolean).length, w = Math.min(0.28, outD * 0.7), step = n > 1 ? Math.min(0.14, (outD - w) / (n - 1)) : 0;
+    if (r < (n - 1) * step + w) anim = true;
+    toks.push(i => { const q = MaqtoShared.clamp(1 - (r - (n - 1 - i) * step) / w, 0, 1), d = TA.WORD_OUT[outA].f(q, size, i, n); return { a: d.a ?? 1, sc: d.sc ?? 1, dy: d.dy ?? 0, dx: d.dx ?? 0, rot: d.rot ?? 0 }; });
+  }
+  if (outA !== 'none' && r < outD) {
+    anim = true;
+    const p = MaqtoShared.clamp(1 - r / outD, 0, 1), e = textEase.in(p);
+    switch (outA) {
+      case 'fade': alpha *= 1 - p; break;
+      case 'slideUp': dy -= e * size * 0.8; alpha *= 1 - p; break;
+      case 'slideDown': dy += e * size * 0.8; alpha *= 1 - p; break;
+      case 'slideLeft': dx -= e * size * 1.6; alpha *= 1 - p; break;
+      case 'slideRight': dx += e * size * 1.6; alpha *= 1 - p; break;
+      case 'shrink': sc *= Math.max(0.001, 1 - e); break;
+      case 'zoomOut': sc *= 1 + e * 1.2; alpha *= 1 - p; break;
+      case 'rotateOut': rot += e * Math.PI / 2; sc *= 1 - 0.5 * e; alpha *= 1 - p; break;
+      case 'sink': dy += e * size; alpha *= 1 - p; break;
+      case 'wipe': wipeOut = textEase.out(p); break;
+      case 'typeErase': chars = Math.min(chars, Math.floor(len * (1 - p))); break;
+      case 'flipOut': sy *= Math.max(0.01, 1 - e); break;
+      case 'squash': sy *= Math.max(0.01, 1 - e); sx *= 1 + 0.5 * e; alpha *= 1 - p * p; break;
+      case 'stretchOut': sx *= 1 + 1.6 * e; sy *= 1 - 0.4 * e; alpha *= 1 - p; break;
+      case 'fall': dy += e * size * 3; rot += e * 0.6; alpha *= 1 - p * p; break;
+      case 'blinkOut': alpha *= p < 0.15 || [0.25, 0.45, 0.62].some((x, i) => p > x && p < x + 0.1 - i * 0.02) ? 1 : 0.08; break;
+      case 'glitchOut': { const q = Math.floor(p * 14), j = p * size; dx += (textRnd(q + 11) - 0.5) * j * 1.6; dy += (textRnd(q + 5) - 0.5) * j * 0.3; alpha *= textRnd(q + 2) > p - 0.1 ? 1 - p * 0.5 : 0.1; break; }
+      case 'wordFadeOut': {
+        const n = it.text.split(/\s+/).filter(Boolean).length;
+        toks.push(i => ({ a: 1 - MaqtoShared.clamp((p * (n + 1) - i), 0, 1), sc: 1, dy: 0 }));
+        break;
+      }
+    }
+  }
+  if (loopA !== 'none') {
+    anim = true;
+    switch (loopA) {
+      case 'pulse': sc *= 1 + 0.06 * Math.sin(TAU * lt * 1.5); break;
+      case 'float': dy += Math.sin(TAU * lt * 0.8) * size * 0.12; break;
+      case 'shake': dx += Math.sin(lt * 47) * Math.sin(lt * 13) * size * 0.05; dy += Math.sin(lt * 39) * size * 0.03; break;
+      case 'swing': rot += Math.sin(TAU * lt) * 0.08; break;
+      case 'heartbeat': sc *= 1 + 0.1 * Math.pow(Math.max(0, Math.sin(TAU * lt * 1.2)), 8); break;
+      case 'flicker': alpha *= Math.sin(lt * 23) * Math.sin(lt * 7) > 0.6 ? 0.35 : 1; break;
+      case 'wave': toks.push(i => ({ a: 1, sc: 1, dy: Math.sin(TAU * lt * 0.9 - i * 0.7) * size * 0.14 })); break;
+      case 'jelly': { const w = Math.sin(TAU * lt * 1.4) * 0.07; sx *= 1 + w; sy *= 1 - w; break; }
+      case 'bounce': dy -= Math.abs(Math.sin(Math.PI * lt * 1.6)) * size * 0.22; break;
+      case 'tada': { const q = (lt % 2) / 0.9; if (q < 1) { sc *= 1 + 0.1 * Math.sin(Math.PI * q); rot += Math.sin(q * Math.PI * 8) * 0.06 * (1 - q); } break; }
+      case 'tilt': rot += Math.sin(TAU * lt * 0.35) * 0.05; break;
+      case 'zoomBeat': sc *= 1 + 0.12 * Math.pow(Math.max(0, Math.sin(TAU * lt)), 12); break;
+      case 'jitter': { const q = Math.floor(lt * 12); if (textRnd(q) > 0.82) { dx += (textRnd(q + 1) - 0.5) * size * 0.25; dy += (textRnd(q + 2) - 0.5) * size * 0.08; } break; }
+      case 'breathe': sc *= 1 + 0.03 * Math.sin(TAU * lt * 0.4); break;
+      case 'blink': alpha *= (lt % 1.2) < 0.12 ? 0.25 : 1; break;
+      case 'spinLoop': rot += TAU * lt * 0.5; break;
+      case 'hop': { const q = (lt % 1.1) / 1.1, up = Math.sin(Math.PI * Math.min(1, q / 0.6)), sq = q > 0.6 ? Math.sin(Math.PI * (q - 0.6) / 0.4) * 0.12 : 0;
+        dy -= up * size * 0.3; sx *= 1 + sq; sy *= 1 - sq; break; }
+      case 'wiggle': { const q = lt % 1.6; if (q < 0.5) rot += Math.sin(q * Math.PI * 8) * 0.18 * (1 - q / 0.5); break; }
+      case 'orbit': dx += Math.cos(TAU * lt * 0.7) * size * 0.1; dy += Math.sin(TAU * lt * 0.7) * size * 0.1; break;
+      case 'popBeat': { const q = (lt % 1.2) / 1.2; sc *= 1 + 0.18 * Math.max(0, Math.sin(Math.PI * Math.min(1, q / 0.25))) * (q < 0.25 ? 1 : 0); break; }
+      case 'rock': rot += Math.sin(TAU * lt * 0.6) * 0.25; break;
+    }
+  }
+  let word = -1;
+  if (it.words) for (let i = 0; i < it.words.length; i++) if (it.words[i].s <= lt) word = i;
+  const tok = toks.length ? i => toks.reduce((m, f) => { const k = f(i); return { a: m.a * k.a, sc: m.sc * k.sc, dy: m.dy + (k.dy || 0), dx: m.dx + (k.dx || 0), rot: m.rot + (k.rot || 0) }; }, { a: 1, sc: 1, dy: 0, dx: 0, rot: 0 }) : null;
+  return { alpha, dx, dy, sc, sx, sy, rot, chars, wipe, wipeOut, tok, anim, word };
+
+}
+function drawMobileText(x,W,H,o,time,f,rec){
+ const st={...MaqtoTextStyles.textDefaults(false),...o.style}, lt=time-o.start, size=(st.size||110)*W/1080;
+ const it={...o,text:String(o.name||''),dur:dur(o),style:{...st,size},x:.5+(f.x||0),y:.5+(f.y||0),scale:(f.s||1),track:'t'};
+ const q=textState(it,lt), tokens=it.text.split(/\s+/).filter(Boolean); if(q.alpha<=0||!tokens.length)return;
+ const alpha=q.alpha*MaqtoShared.clamp(+o.opacity||1,0,1); x.save();
+ x.font=`${st.italic?'italic ':''}${st.weight||800} ${size}px "${st.font||'Cairo'}"`;x.textBaseline='middle';x.direction='ltr';
+ const rtl=st.dir==='rtl'||(st.dir!=='ltr'&&/[\u0600-\u08ff]/.test(it.text)), space=x.measureText(' ').width+((rtl?size*.02:0)), maxW=o.boxW?o.boxW*W:W*.86, widths=tokens.map(z=>x.measureText(z).width), lines=[];let cur=[],ww=0;
+ tokens.forEach((z,i)=>{if(cur.length&&ww+space+widths[i]>maxW){lines.push({ids:cur,w:ww});cur=[];ww=0;}ww+=(cur.length?space:0)+widths[i];cur.push(i)});if(cur.length)lines.push({ids:cur,w:ww});
+ const lh=size*(+st.lineH||1.3), cx=W*(.5+f.x),cy=H*(.5+f.y), bw=Math.max(...lines.map(l=>l.w)), bh=lines.length*lh, pad=size*.35;
+ if(rec)BX.push({id:o.id,x:cx-bw/2-pad,y:cy-bh/2,w:bw+pad*2,h:bh});
+ x.translate(cx+q.dx*W/1080,cy+q.dy*W/1080);x.rotate(q.rot+(+o.rotate||0)*Math.PI/180);x.scale((f.s||1)*q.sc*q.sx,(f.s||1)*q.sc*q.sy);x.globalAlpha=alpha;
+ const top=-bh/2+lh/2;
+ if(q.wipe<1||q.wipeOut>0){x.beginPath();x.rect(-bw/2-pad+bw*q.wipeOut,top-lh,bw*(q.wipe-q.wipeOut)+2*pad,bh+lh);x.clip();}
+ const fill=(y,i)=>{if(o.words&&o.words.length===tokens.length&&i===q.word)return st.hl||'#5cd3c6';if(!st.gradOn)return st.color||'#fff';const g=x.createLinearGradient(0,y-size/2,0,y+size/2);g.addColorStop(0,st.color||'#fff');g.addColorStop(1,st.fill2||'#5cd3c6');return g;};
+ const glyph=(txt,xx,y,i)=>{if(st.hlBg&&o.words&&i===q.word){x.fillStyle=st.hlBg;x.fillRect(xx-size*.08,y-size*.55,widths[i]+size*.16,size*1.1)} if(st.glowOn){x.shadowColor=st.glowColor;x.shadowBlur=st.glowSize||20;x.fillStyle=st.glowColor;x.fillText(txt,xx,y);x.fillText(txt,xx,y)} if(st.shadowOn){x.shadowColor=st.shadowColor;x.shadowBlur=st.shadowBlur||0;x.shadowOffsetX=x.shadowOffsetY=st.shadowDist||0} x.lineJoin='round';for(const sh of st.shadows||[]){x.shadowColor=sh.c;x.shadowBlur=+sh.blur||0;x.shadowOffsetX=x.shadowOffsetY=+sh.dist||0;x.fillStyle=sh.c;x.fillText(txt,xx,y)} for(const sh of st.strokes||[]){x.lineWidth=(+sh.w||0)*2;x.strokeStyle=sh.c;x.strokeText(txt,xx,y)} if(st.strokeW>0){x.lineWidth=st.strokeW*W/1080*2;x.strokeStyle=st.stroke||'#000';x.strokeText(txt,xx,y)}x.fillStyle=fill(y,i);x.fillText(txt,xx,y);x.shadowColor='transparent';};
+ let charsLeft=q.chars; lines.forEach((ln,j)=>{const y=top+j*lh,left=-ln.w/2;if(st.bgOn){x.save();x.globalAlpha=alpha*(st.bgAlpha??1);x.fillStyle=st.bg;x.beginPath();x.roundRect(left-pad,y-lh/2,ln.w+2*pad,lh,size*(st.bgRadius??.22));x.fill();x.restore();x.globalAlpha=alpha} let xx=left;for(const i of ln.ids){const txt=tokens[i].slice(0,Math.max(0,charsLeft));charsLeft-=tokens[i].length+1;if(txt){if(q.tok){const d=q.tok(i),mid=xx+widths[i]/2;if(d.a>0&&d.sc>0){x.save();x.globalAlpha=alpha*d.a;x.translate(mid+(d.dx||0),y+d.dy);x.rotate(d.rot||0);x.scale(d.sc,d.sc);x.translate(-mid,-y);glyph(txt,xx,y,i);x.restore()}}else glyph(txt,xx,y,i)}xx+=widths[i]+space;}});x.restore();
 }
 let drawQueued = 0;
 function requestDraw() { if (!drawQueued) drawQueued = requestAnimationFrame(() => { drawQueued = 0; draw(); }); }
@@ -2195,7 +2454,7 @@ go('home');
 
 /* ---------- language: Arabic source text, English swapped in on the fly ---------- */
 const EN = {
-  'قص': 'Split', 'نص': 'Text', 'تم': 'Done', 'نبض': 'Pulse', 'عرض': 'Offer', 'حذف': 'Delete', 'سهم': 'Arrow', 'ليل': 'Night', 'صوت': 'Audio', 'شيل': 'Remove', 'قلب': 'Heart', 'صور': 'Photos', 'مسح': 'Wipe', 'مثال': 'Example', 'نجمة': 'Star', 'صورة': 'Photo', 'حيوي': 'Vivid', 'ريلز': 'Reels', 'مربع': 'Square', 'مرآة': 'Mirror', 'بدون': 'None', 'وميض': 'Flash', 'بوست': 'Post', 'كلام': 'Speech', 'جديد': 'New', 'دافي': 'Warm', 'بارد': 'Cool', 'فلتر': 'Filter', 'طبقة': 'Overlay', 'تصدير': 'Export', 'إضافة': 'Add', 'الصوت': 'Volume', 'دوران': 'Spin', 'مشروع': 'Project', 'حركات': 'Animations', 'مختار': 'selected', 'اتحذف': 'Deleted', 'إغلاق': 'Close', 'تراجع': 'Undo', 'اتضاف': 'Added', 'تشغيل': 'Play', 'ماكتو': 'Maqto', 'تثبيت': 'Stabilize', 'تلاشي': 'Fade', 'فلاتر': 'Filters', 'اتطبق': 'Applied', 'تكبير': 'Zoom', 'شورتس': 'Shorts', 'فيديو': 'Video', 'إعادة': 'Redo', 'سينما': 'Cinema', 'دايرة': 'Circle', 'إيقاف': 'Pause', 'إلغاء': 'Cancel', 'الوقت': 'Time', 'هادية': 'Calm', 'تعديل': 'Edit', 'بيانو': 'Piano', 'تكرار': 'Duplicate', 'تنقية': 'Clean up', 'اتعمل': 'Created', 'إضاءة': 'Glow', 'هيفتح': 'Opens', 'واتساب': 'WhatsApp', 'اهتزاز': 'Shake', 'مؤثرات': 'SFX', 'فيسبوك': 'Facebook', 'المقاس': 'Ratio', 'انزلاق': 'Slide', 'المزيد': 'More', 'انتقال': 'Transition', 'ضبابية': 'Blur', 'حماسية': 'Upbeat', 'السرعة': 'Speed', 'يوتيوب': 'YouTube', 'عاطفية': 'Emotional', 'موسيقى': 'Music', 'الخلفية': 'Background', 'موبايلك': 'Your phone', 'استبدال': 'Replace', 'تأثيرات': 'Effects', 'خصم 30%': '30% off', 'تيك توك': 'TikTok', 'ستيكرات': 'Stickers', 'مشاريعي': 'My projects', 'إضافة نص': 'Add text', 'اتقص عند': 'Split at', 'انتقالات': 'Transitions', 'شارك على': 'Share to', 'إنستجرام': 'Instagram', 'فيديوهات': 'Videos', 'على الكل': 'on all', 'بالفيديو': 'with the video', 'النهارده': 'Today', 'إضافة صوت': 'Add audio', 'زووم بطيء': 'Slow zoom', 'حبوب فيلم': 'Film grain', 'من ملفاتك': 'From your files', 'تسجيل صوت': 'Record voice', 'فيلم قديم': 'Old film', 'لايف فوتو': 'Live Photos', 'أهلا بيكم': 'Welcome', 'إذن الصور': 'Photo access', 'فيديو جديد': 'New video', 'بنجهز الفيديو…': 'Preparing video…', 'مقدرناش نفتح الفيديو: ': "Couldn't open video: ", 'الفيديو ماجهزش في الوقت المناسب': 'Video was not ready in time', 'تعذر تحميل الفيديو': 'Could not load video', 'الصورة ماجهزتش في الوقت المناسب': 'Photo was not ready in time', 'تعذر قراءة الصورة': 'Could not read photo', 'اتعدل النص': 'Text updated', 'إيقاع سريع': 'Fast beat', 'اتضاف النص': 'Text added', 'أبيض وأسود': 'Black & white', 'حركة بطيئة': 'Slow-mo', 'تسجيل صوتك': 'Record your voice', 'مشروع جديد': 'New project', 'إضافة كليب': 'Add clip', 'اتعمل نسخة': 'Duplicated', 'عدم السماح': "Don't allow", 'تعديل النص': 'Edit text', 'ملء الشاشة': 'Full screen', 'تعليق صوتي': 'Voiceover', 'حفظ والخروج': 'Save and exit', 'نصوص متحركة': 'Animated text', 'دخول من تحت': 'Slide in', 'دخول بتكبير': 'Zoom in', 'فصل الأصوات': 'Separate sounds', 'إعلان المحل': 'Shop ad', 'خطوات سريعة': 'Quick actions', 'رحلة الساحل': 'Beach trip', 'خروج بتلاشي': 'Fade out', 'اتضاف تأثير': 'Added effect', 'تنقية الصوت': 'Clean audio', 'آخر مشاريعك': 'Recent projects', 'مستوى الصوت': 'Volume', 'أدوات ماكتو': 'Maqto tools', 'كابشن تلقائي': 'Auto captions', 'فلاتر وألوان': 'Filters & color', 'الكليب اتثبت': 'Clip stabilized', 'موسيقى هادية': 'Calm music', 'رجوع للأدوات': 'Back to tools', 'تغيير المقاس': 'Change ratio', 'اتضاف الستيكر': 'Sticker added', 'تثبيت الفيديو': 'Stabilize video', 'دوس في أي حتة': 'Tap anywhere', 'اتلغى التصدير': 'Export canceled', 'في مسار لوحده': 'on its own lane', 'إزالة الخلفية': 'Remove background', 'رجوع للمونتاج': 'Back to editing', 'اكتب النص هنا': 'Type your text', 'المنطقة الآمنة': 'Safe zone', 'بنصدّر الفيديو': 'Exporting video', 'اتشال الانتقال': 'Transition removed', 'ضيف كليب الأول': 'Add a clip first', 'ماكتو للموبايل': 'Maqto mobile', 'تيك توك · ريلز': 'TikTok · Reels', 'معاينة الفيديو': 'Video preview', 'أو صوت من فيديو': 'or audio from a video', 'مفيش مشاريع لسه': 'No projects yet', 'حركة بطيئة ناعمة': 'Smooth slow-mo', 'اتنقل لمسار تاني': 'Moved to another lane', 'اختيار صور معينة': 'Select photos', 'اتحفظ في مشاريعك': 'Saved to your projects', 'النهارده هنوريكم': "Today we'll show you", 'أحسن عروض الموسم': "The season's best deals", 'بعد الكليب الحالي': 'after the current clip', 'اتغير مكان الكليب': 'Clip moved', 'اتحفظ على موبايلك': 'Saved to your phone', 'خروج من ملء الشاشة': 'Exit full screen', 'رجع للمسار الرئيسي': 'Back on the main track', 'الحقوا قبل ما تخلص': 'Hurry before it ends', 'هيتحطوا بالترتيب ده': 'added in this order', 'مونتاجك كله في إيدك': 'Your whole edit in your hand', 'بقى طبقة فوق الفيديو': 'Now an overlay on the video', 'اعمل كابشن من الكلام': 'Make captions from speech', 'تطبيق على كل الكليبات': 'Apply to all clips', 'كابشن على التايم لاين': 'captions on the timeline', 'كلام · موسيقى · مؤثرات': 'Speech · Music · SFX', 'صباعين على التايم لاين': 'Two fingers on the timeline', 'سجّل تعليق على الفيديو': 'Record a voiceover', 'اسحب الأدوات يمين وشمال': 'Swipe the tools sideways', 'بنفصل الصوت لـ 3 مسارات': 'Splitting audio into 3 tracks', 'الضوضاء اتشالت من الصوت': 'Noise removed', 'اتشالت الخلفية من الكليب': 'Background removed', 'السماح بالوصول لكل الصور': 'Allow access to all photos', 'اتضافت كطبقة فوق الفيديو': 'Added as an overlay', 'سمحت لماكتو بصور معينة بس': 'Maqto sees selected photos only', 'دلوقتي ماكتو شايف كل الصور': 'Maqto can now see all photos', 'افتحهم تكبّر، قفّلهم تصغّر': 'Spread to zoom in, pinch to zoom out', 'خلي ماكتو مفتوح لحد ما يخلص': 'Keep Maqto open until it finishes', 'دوس مطوّل على أي كليب واسحبه': 'Press and hold any clip, then drag', 'الخلفية: لون، ضبابية، أو صورة': 'Background: color, blur or image', 'المنطقة الآمنة للسوشيال ميديا': 'Social media safe zone', 'اتفصل لـ 3 مسارات تحت الفيديو': 'Split into 3 tracks under the video', 'حط الخط الأبيض جوه الكليب الأول': 'Put the white line inside the clip first', 'اختار فيديوهات أو صور من موبايلك': 'Pick videos or photos from your phone', 'ماكتو عايز يوصل لصورك وفيديوهاتك': 'Maqto wants to access your photos and videos', 'محتاج كليبين عشان تحط انتقال بينهم': 'You need two clips to add a transition', 'خلي النص والوش بعيد عن المناطق الحمرا': 'Keep text and faces out of the red areas', 'اختار الفيديو الأول وبعدين نطبق الأداة': "Pick a video first, then we'll apply the tool", 'لازم تسمح لماكتو بالصور عشان تختار فيديو': 'Allow photo access to pick a video', 'مشاريعك بتتحفظ هنا على موبايلك أول ما تبدأ': 'Your projects are saved here on your phone', 'بيشتغل على موبايلك من غير نت · عربي وإنجليزي': 'Runs on your phone offline · Arabic and English', 'شوف فين أزرار تيك توك وريلز هتغطي على الفيديو': 'See where TikTok and Reels buttons cover your video', 'دوس على الفيديوهات والصور اللي عايزها بالترتيب': 'Tap the videos and photos you want, in order', 'فيه أدوات جديدة زي الكابشن التلقائي وفصل الأصوات': 'New tools like auto captions and sound separation', 'كابشن تلقائي، فصل أصوات، انتقالات وفلاتر. مجانًا ومفتوح المصدر': 'Auto captions, sound separation, transitions and filters. Free and open source', 'حرّكه في الوقت، أو طلّعه لفوق يبقى طبقة فوق الفيديو في مسار لوحده': 'Move it in time, or lift it up to make an overlay on its own lane', 'عشان تختار اللي هتعمل عليه مونتاج. ماكتو مش بيرفع حاجة، كله بيفضل على موبايلك': 'So you can pick what to edit. Maqto uploads nothing; everything stays on your phone', 'من': 'of', 'حرّك المؤشر': 'Move the playhead', 'المغناطيس': 'Magnet', 'اللزق': 'Snapping', 'علامة': 'Marker', 'شيل اللي قبل': 'Delete left', 'شيل اللي بعد': 'Delete right', 'قص الإطار': 'Crop', 'لف': 'Rotate', 'تجميد': 'Freeze', 'تسجيل صوت': 'Record voice', 'بيسجل… اتضاف تعليق صوتي': 'Recording… voiceover added', 'اتشال اللي قبل الخط': 'Deleted left of the line', 'اتشال اللي بعد الخط': 'Deleted right of the line', 'رجع الإطار كامل': 'Full frame again', 'اتقلب زي المراية': 'Mirrored', 'اتلف': 'Rotated', 'اتجمد الكادر ثانيتين': 'Frame frozen for 2 s', 'اتشالت العلامة': 'Marker removed', 'اتحطت علامة عند': 'Marker at', 'المغناطيس شغال: المسارات بتقفل الفراغات': 'Magnet on: lanes close up gaps', 'المغناطيس مقفول': 'Magnet off', 'اللزق شغال: الكليب بيلزق في الأطراف والخط': 'Snapping on: clips stick to edges and the line', 'اللزق مقفول': 'Snapping off', 'الجودة': 'Quality', 'الفريمات في الثانية': 'Frames per second', 'تصدير سريع بمعالج الموبايل': "Fast export on the phone's chip", 'تصدير عادي: بياخد نفس مدة الفيديو': 'Standard export: takes as long as the video', '4K مش مدعوم على الموبايل ده': '4K is not supported on this phone', 'تمسح المشروع ده؟': 'Delete this project?', 'المشروع هيتمسح ومش هيرجع.': 'The project will be deleted for good.', 'امسح كمان الفيديوهات المحفوظة للمشروع ده': 'Also delete the videos saved for this project', 'بيوفر مساحة على موبايلك. الفيديوهات الأصلية في الصور مش هتتمسح.': 'Frees space on your phone. The originals in Photos stay.', 'امسح': 'Delete', 'اتمسح المشروع': 'Project deleted', 'حذف المشروع': 'Delete project', 'مقدرناش نحفظ الملف في المشروع': "Couldn't save the file to the project", 'متحفظش في الصور، شاركه من هنا': 'Not saved to Photos, share it from here', 'التصدير فشل: ': 'Export failed: ', 'المشاركة مش متاحة هنا، الفيديو في الصور': 'Sharing is not available here, the video is in Photos', 'كابشن بالعربي': 'Arabic captions', 'من كلام الفيديو، على التايم لاين': 'From the speech, on the timeline', 'مالقيناش كلام في الفيديو': 'No speech found in the video', 'اسمح لماكتو بالتعرف على الكلام من الإعدادات': 'Allow Maqto speech recognition in Settings', 'الفيديو مفيهوش صوت': 'The video has no sound', 'تحميل موديل الكلام وقف، اتأكد من النت وجرب تاني': 'The speech model download stopped. Check your internet and try again', 'التعرف على الكلام مش متاح دلوقتي، جرب تاني': 'Speech recognition is not available now, try again', 'الكابشن فشل: ': 'Captions failed: ', 'اختار كليب فيه صوت': 'Pick a clip with sound', 'رجع الصوت الأصلي': 'Original sound back', 'بننضف الصوت…': 'Cleaning the sound…', 'الكليب ده مفيهوش صوت': 'This clip has no sound', 'التنقية فشلت: ': 'Cleanup failed: ', 'كتم': 'Mute', 'إخفاء': 'Hide', 'إظهار': 'Show', 'شغّل الصوت': 'Unmute', 'اتكتم الصوت': 'Muted', 'رجع الصوت': 'Sound on', 'اتخفى من الفيديو': 'Hidden from the video', 'ظهر تاني': 'Visible again', 'الفصل فشل: ': 'Separation failed: ', 'بننزل موديل فصل الأصوات (7 ميجا) مرة واحدة': 'Downloading the separation model (7 MB), once', 'بنفصل الصوت لـ 3 مسارات': 'Splitting the sound into 3 tracks', 'تسجيل صوت': 'Record voice', 'ابدأ التسجيل': 'Start recording', 'وقف التسجيل': 'Stop recording', 'الفيديو هيشتغل وانت بتتكلم': 'The video plays while you talk', 'التسجيل قصير أوي': 'Recording too short', 'اسمح لماكتو بالمايك من الإعدادات': 'Allow Maqto to use the mic in Settings', 'الخلفية': 'Background', 'رجّع الخلفية': 'Restore background', 'رجعت الخلفية': 'Background restored', 'بنشيل الخلفية من الكليب': 'Removing the background', 'على موبايلك، من غير نت': 'On your phone, offline', 'إزالة الخلفية فشلت: ': 'Background removal failed: ', 'بننزل موديل إزالة الخلفية (5 ميجا) مرة واحدة': 'Downloading the background model (5 MB), once', 'اختار فيديو أو صورة': 'Pick a video or photo', 'إلغاء التثبيت': 'Undo stabilize', 'رجع زي ما كان': 'Back to the original', 'اختار فيديو': 'Pick a video', 'بنثبت الكليب': 'Stabilizing the clip', 'التثبيت فشل: ': 'Stabilize failed: ', 'إلغاء البطيء': 'Undo slow-mo', 'أبطأ مرتين': '2x slower', 'أبطأ 4 مرات': '4x slower', 'الحركة البطيئة فشلت: ': 'Slow-mo failed: ', 'بقى بطيء وناعم': 'Now smooth and slow', 'الموبايل ده مش بيدعم ده': 'This phone does not support this', 'ملء الكادر': 'Fill frame', 'أسود': 'Black', 'أبيض': 'White', 'تيل': 'Teal', 'أصفر': 'Yellow', 'أحمر': 'Red', 'كحلي': 'Navy', 'بننزل موديل الكلام (550 ميجا) مرة واحدة، بعدها بيشتغل من غير نت': 'Downloading the speech model (550 MB) once, then it works offline', 'بنسمع الكلام ونكتبه…': 'Listening and writing…', 'اتضاف تأثير ': 'Added effect ', 'دوّر': 'Search', 'أشكال': 'Shapes', 'أيقونات': 'Icons'
+  'شدة الفلتر': 'Filter intensity', 'تطبيق على الكل': 'Apply to all', 'اختار فيديو': 'Pick a video', 'قص': 'Split', 'نص': 'Text', 'تم': 'Done', 'نبض': 'Pulse', 'عرض': 'Offer', 'حذف': 'Delete', 'سهم': 'Arrow', 'ليل': 'Night', 'صوت': 'Audio', 'شيل': 'Remove', 'قلب': 'Heart', 'صور': 'Photos', 'مسح': 'Wipe', 'مثال': 'Example', 'نجمة': 'Star', 'صورة': 'Photo', 'حيوي': 'Vivid', 'ريلز': 'Reels', 'مربع': 'Square', 'مرآة': 'Mirror', 'بدون': 'None', 'وميض': 'Flash', 'بوست': 'Post', 'كلام': 'Speech', 'جديد': 'New', 'دافي': 'Warm', 'بارد': 'Cool', 'فلتر': 'Filter', 'طبقة': 'Overlay', 'تصدير': 'Export', 'إضافة': 'Add', 'الصوت': 'Volume', 'دوران': 'Spin', 'مشروع': 'Project', 'حركات': 'Animations', 'مختار': 'selected', 'اتحذف': 'Deleted', 'إغلاق': 'Close', 'تراجع': 'Undo', 'اتضاف': 'Added', 'تشغيل': 'Play', 'ماكتو': 'Maqto', 'تثبيت': 'Stabilize', 'تلاشي': 'Fade', 'فلاتر': 'Filters', 'اتطبق': 'Applied', 'تكبير': 'Zoom', 'شورتس': 'Shorts', 'فيديو': 'Video', 'إعادة': 'Redo', 'سينما': 'Cinema', 'دايرة': 'Circle', 'إيقاف': 'Pause', 'إلغاء': 'Cancel', 'الوقت': 'Time', 'هادية': 'Calm', 'تعديل': 'Edit', 'بيانو': 'Piano', 'تكرار': 'Duplicate', 'تنقية': 'Clean up', 'اتعمل': 'Created', 'إضاءة': 'Glow', 'هيفتح': 'Opens', 'واتساب': 'WhatsApp', 'اهتزاز': 'Shake', 'مؤثرات': 'SFX', 'فيسبوك': 'Facebook', 'المقاس': 'Ratio', 'انزلاق': 'Slide', 'المزيد': 'More', 'انتقال': 'Transition', 'ضبابية': 'Blur', 'حماسية': 'Upbeat', 'السرعة': 'Speed', 'يوتيوب': 'YouTube', 'عاطفية': 'Emotional', 'موسيقى': 'Music', 'الخلفية': 'Background', 'موبايلك': 'Your phone', 'استبدال': 'Replace', 'تأثيرات': 'Effects', 'خصم 30%': '30% off', 'تيك توك': 'TikTok', 'ستيكرات': 'Stickers', 'مشاريعي': 'My projects', 'إضافة نص': 'Add text', 'اتقص عند': 'Split at', 'انتقالات': 'Transitions', 'شارك على': 'Share to', 'إنستجرام': 'Instagram', 'فيديوهات': 'Videos', 'على الكل': 'on all', 'بالفيديو': 'with the video', 'النهارده': 'Today', 'إضافة صوت': 'Add audio', 'زووم بطيء': 'Slow zoom', 'حبوب فيلم': 'Film grain', 'من ملفاتك': 'From your files', 'تسجيل صوت': 'Record voice', 'فيلم قديم': 'Old film', 'لايف فوتو': 'Live Photos', 'أهلا بيكم': 'Welcome', 'إذن الصور': 'Photo access', 'فيديو جديد': 'New video', 'بنجهز الفيديو…': 'Preparing video…', 'مقدرناش نفتح الفيديو: ': "Couldn't open video: ", 'الفيديو ماجهزش في الوقت المناسب': 'Video was not ready in time', 'تعذر تحميل الفيديو': 'Could not load video', 'الصورة ماجهزتش في الوقت المناسب': 'Photo was not ready in time', 'تعذر قراءة الصورة': 'Could not read photo', 'اتعدل النص': 'Text updated', 'إيقاع سريع': 'Fast beat', 'اتضاف النص': 'Text added', 'أبيض وأسود': 'Black & white', 'حركة بطيئة': 'Slow-mo', 'تسجيل صوتك': 'Record your voice', 'مشروع جديد': 'New project', 'إضافة كليب': 'Add clip', 'اتعمل نسخة': 'Duplicated', 'عدم السماح': "Don't allow", 'تعديل النص': 'Edit text', 'ملء الشاشة': 'Full screen', 'تعليق صوتي': 'Voiceover', 'حفظ والخروج': 'Save and exit', 'نصوص متحركة': 'Animated text', 'دخول من تحت': 'Slide in', 'دخول بتكبير': 'Zoom in', 'فصل الأصوات': 'Separate sounds', 'إعلان المحل': 'Shop ad', 'خطوات سريعة': 'Quick actions', 'رحلة الساحل': 'Beach trip', 'خروج بتلاشي': 'Fade out', 'اتضاف تأثير': 'Added effect', 'تنقية الصوت': 'Clean audio', 'آخر مشاريعك': 'Recent projects', 'مستوى الصوت': 'Volume', 'أدوات ماكتو': 'Maqto tools', 'كابشن تلقائي': 'Auto captions', 'فلاتر وألوان': 'Filters & color', 'الكليب اتثبت': 'Clip stabilized', 'موسيقى هادية': 'Calm music', 'رجوع للأدوات': 'Back to tools', 'تغيير المقاس': 'Change ratio', 'اتضاف الستيكر': 'Sticker added', 'تثبيت الفيديو': 'Stabilize video', 'دوس في أي حتة': 'Tap anywhere', 'اتلغى التصدير': 'Export canceled', 'في مسار لوحده': 'on its own lane', 'إزالة الخلفية': 'Remove background', 'رجوع للمونتاج': 'Back to editing', 'اكتب النص هنا': 'Type your text', 'المنطقة الآمنة': 'Safe zone', 'بنصدّر الفيديو': 'Exporting video', 'اتشال الانتقال': 'Transition removed', 'ضيف كليب الأول': 'Add a clip first', 'ماكتو للموبايل': 'Maqto mobile', 'تيك توك · ريلز': 'TikTok · Reels', 'معاينة الفيديو': 'Video preview', 'أو صوت من فيديو': 'or audio from a video', 'مفيش مشاريع لسه': 'No projects yet', 'حركة بطيئة ناعمة': 'Smooth slow-mo', 'اتنقل لمسار تاني': 'Moved to another lane', 'اختيار صور معينة': 'Select photos', 'اتحفظ في مشاريعك': 'Saved to your projects', 'النهارده هنوريكم': "Today we'll show you", 'أحسن عروض الموسم': "The season's best deals", 'بعد الكليب الحالي': 'after the current clip', 'اتغير مكان الكليب': 'Clip moved', 'اتحفظ على موبايلك': 'Saved to your phone', 'خروج من ملء الشاشة': 'Exit full screen', 'رجع للمسار الرئيسي': 'Back on the main track', 'الحقوا قبل ما تخلص': 'Hurry before it ends', 'هيتحطوا بالترتيب ده': 'added in this order', 'مونتاجك كله في إيدك': 'Your whole edit in your hand', 'بقى طبقة فوق الفيديو': 'Now an overlay on the video', 'اعمل كابشن من الكلام': 'Make captions from speech', 'تطبيق على كل الكليبات': 'Apply to all clips', 'كابشن على التايم لاين': 'captions on the timeline', 'كلام · موسيقى · مؤثرات': 'Speech · Music · SFX', 'صباعين على التايم لاين': 'Two fingers on the timeline', 'سجّل تعليق على الفيديو': 'Record a voiceover', 'اسحب الأدوات يمين وشمال': 'Swipe the tools sideways', 'بنفصل الصوت لـ 3 مسارات': 'Splitting audio into 3 tracks', 'الضوضاء اتشالت من الصوت': 'Noise removed', 'اتشالت الخلفية من الكليب': 'Background removed', 'السماح بالوصول لكل الصور': 'Allow access to all photos', 'اتضافت كطبقة فوق الفيديو': 'Added as an overlay', 'سمحت لماكتو بصور معينة بس': 'Maqto sees selected photos only', 'دلوقتي ماكتو شايف كل الصور': 'Maqto can now see all photos', 'افتحهم تكبّر، قفّلهم تصغّر': 'Spread to zoom in, pinch to zoom out', 'خلي ماكتو مفتوح لحد ما يخلص': 'Keep Maqto open until it finishes', 'دوس مطوّل على أي كليب واسحبه': 'Press and hold any clip, then drag', 'الخلفية: لون، ضبابية، أو صورة': 'Background: color, blur or image', 'المنطقة الآمنة للسوشيال ميديا': 'Social media safe zone', 'اتفصل لـ 3 مسارات تحت الفيديو': 'Split into 3 tracks under the video', 'حط الخط الأبيض جوه الكليب الأول': 'Put the white line inside the clip first', 'اختار فيديوهات أو صور من موبايلك': 'Pick videos or photos from your phone', 'ماكتو عايز يوصل لصورك وفيديوهاتك': 'Maqto wants to access your photos and videos', 'محتاج كليبين عشان تحط انتقال بينهم': 'You need two clips to add a transition', 'خلي النص والوش بعيد عن المناطق الحمرا': 'Keep text and faces out of the red areas', 'اختار الفيديو الأول وبعدين نطبق الأداة': "Pick a video first, then we'll apply the tool", 'لازم تسمح لماكتو بالصور عشان تختار فيديو': 'Allow photo access to pick a video', 'مشاريعك بتتحفظ هنا على موبايلك أول ما تبدأ': 'Your projects are saved here on your phone', 'بيشتغل على موبايلك من غير نت · عربي وإنجليزي': 'Runs on your phone offline · Arabic and English', 'شوف فين أزرار تيك توك وريلز هتغطي على الفيديو': 'See where TikTok and Reels buttons cover your video', 'دوس على الفيديوهات والصور اللي عايزها بالترتيب': 'Tap the videos and photos you want, in order', 'فيه أدوات جديدة زي الكابشن التلقائي وفصل الأصوات': 'New tools like auto captions and sound separation', 'كابشن تلقائي، فصل أصوات، انتقالات وفلاتر. مجانًا ومفتوح المصدر': 'Auto captions, sound separation, transitions and filters. Free and open source', 'حرّكه في الوقت، أو طلّعه لفوق يبقى طبقة فوق الفيديو في مسار لوحده': 'Move it in time, or lift it up to make an overlay on its own lane', 'عشان تختار اللي هتعمل عليه مونتاج. ماكتو مش بيرفع حاجة، كله بيفضل على موبايلك': 'So you can pick what to edit. Maqto uploads nothing; everything stays on your phone', 'من': 'of', 'حرّك المؤشر': 'Move the playhead', 'المغناطيس': 'Magnet', 'اللزق': 'Snapping', 'علامة': 'Marker', 'شيل اللي قبل': 'Delete left', 'شيل اللي بعد': 'Delete right', 'قص الإطار': 'Crop', 'لف': 'Rotate', 'تجميد': 'Freeze', 'تسجيل صوت': 'Record voice', 'بيسجل… اتضاف تعليق صوتي': 'Recording… voiceover added', 'اتشال اللي قبل الخط': 'Deleted left of the line', 'اتشال اللي بعد الخط': 'Deleted right of the line', 'رجع الإطار كامل': 'Full frame again', 'اتقلب زي المراية': 'Mirrored', 'اتلف': 'Rotated', 'اتجمد الكادر ثانيتين': 'Frame frozen for 2 s', 'اتشالت العلامة': 'Marker removed', 'اتحطت علامة عند': 'Marker at', 'المغناطيس شغال: المسارات بتقفل الفراغات': 'Magnet on: lanes close up gaps', 'المغناطيس مقفول': 'Magnet off', 'اللزق شغال: الكليب بيلزق في الأطراف والخط': 'Snapping on: clips stick to edges and the line', 'اللزق مقفول': 'Snapping off', 'الجودة': 'Quality', 'الفريمات في الثانية': 'Frames per second', 'تصدير سريع بمعالج الموبايل': "Fast export on the phone's chip", 'تصدير عادي: بياخد نفس مدة الفيديو': 'Standard export: takes as long as the video', '4K مش مدعوم على الموبايل ده': '4K is not supported on this phone', 'تمسح المشروع ده؟': 'Delete this project?', 'المشروع هيتمسح ومش هيرجع.': 'The project will be deleted for good.', 'امسح كمان الفيديوهات المحفوظة للمشروع ده': 'Also delete the videos saved for this project', 'بيوفر مساحة على موبايلك. الفيديوهات الأصلية في الصور مش هتتمسح.': 'Frees space on your phone. The originals in Photos stay.', 'امسح': 'Delete', 'اتمسح المشروع': 'Project deleted', 'حذف المشروع': 'Delete project', 'مقدرناش نحفظ الملف في المشروع': "Couldn't save the file to the project", 'متحفظش في الصور، شاركه من هنا': 'Not saved to Photos, share it from here', 'التصدير فشل: ': 'Export failed: ', 'المشاركة مش متاحة هنا، الفيديو في الصور': 'Sharing is not available here, the video is in Photos', 'كابشن بالعربي': 'Arabic captions', 'من كلام الفيديو، على التايم لاين': 'From the speech, on the timeline', 'مالقيناش كلام في الفيديو': 'No speech found in the video', 'اسمح لماكتو بالتعرف على الكلام من الإعدادات': 'Allow Maqto speech recognition in Settings', 'الفيديو مفيهوش صوت': 'The video has no sound', 'تحميل موديل الكلام وقف، اتأكد من النت وجرب تاني': 'The speech model download stopped. Check your internet and try again', 'التعرف على الكلام مش متاح دلوقتي، جرب تاني': 'Speech recognition is not available now, try again', 'الكابشن فشل: ': 'Captions failed: ', 'اختار كليب فيه صوت': 'Pick a clip with sound', 'رجع الصوت الأصلي': 'Original sound back', 'بننضف الصوت…': 'Cleaning the sound…', 'الكليب ده مفيهوش صوت': 'This clip has no sound', 'التنقية فشلت: ': 'Cleanup failed: ', 'كتم': 'Mute', 'إخفاء': 'Hide', 'إظهار': 'Show', 'شغّل الصوت': 'Unmute', 'اتكتم الصوت': 'Muted', 'رجع الصوت': 'Sound on', 'اتخفى من الفيديو': 'Hidden from the video', 'ظهر تاني': 'Visible again', 'الفصل فشل: ': 'Separation failed: ', 'بننزل موديل فصل الأصوات (7 ميجا) مرة واحدة': 'Downloading the separation model (7 MB), once', 'بنفصل الصوت لـ 3 مسارات': 'Splitting the sound into 3 tracks', 'تسجيل صوت': 'Record voice', 'ابدأ التسجيل': 'Start recording', 'وقف التسجيل': 'Stop recording', 'الفيديو هيشتغل وانت بتتكلم': 'The video plays while you talk', 'التسجيل قصير أوي': 'Recording too short', 'اسمح لماكتو بالمايك من الإعدادات': 'Allow Maqto to use the mic in Settings', 'الخلفية': 'Background', 'رجّع الخلفية': 'Restore background', 'رجعت الخلفية': 'Background restored', 'بنشيل الخلفية من الكليب': 'Removing the background', 'على موبايلك، من غير نت': 'On your phone, offline', 'إزالة الخلفية فشلت: ': 'Background removal failed: ', 'بننزل موديل إزالة الخلفية (5 ميجا) مرة واحدة': 'Downloading the background model (5 MB), once', 'اختار فيديو أو صورة': 'Pick a video or photo', 'إلغاء التثبيت': 'Undo stabilize', 'رجع زي ما كان': 'Back to the original', 'اختار فيديو': 'Pick a video', 'بنثبت الكليب': 'Stabilizing the clip', 'التثبيت فشل: ': 'Stabilize failed: ', 'إلغاء البطيء': 'Undo slow-mo', 'أبطأ مرتين': '2x slower', 'أبطأ 4 مرات': '4x slower', 'الحركة البطيئة فشلت: ': 'Slow-mo failed: ', 'بقى بطيء وناعم': 'Now smooth and slow', 'الموبايل ده مش بيدعم ده': 'This phone does not support this', 'ملء الكادر': 'Fill frame', 'أسود': 'Black', 'أبيض': 'White', 'تيل': 'Teal', 'أصفر': 'Yellow', 'أحمر': 'Red', 'كحلي': 'Navy', 'بننزل موديل الكلام (550 ميجا) مرة واحدة، بعدها بيشتغل من غير نت': 'Downloading the speech model (550 MB) once, then it works offline', 'بنسمع الكلام ونكتبه…': 'Listening and writing…', 'اتضاف تأثير ': 'Added effect ', 'دوّر': 'Search', 'أشكال': 'Shapes', 'أيقونات': 'Icons', 'مكتبة الأنماط': 'Style library', 'اللون': 'Color', 'الخط والحجم': 'Font and size', 'دخول': 'In', 'خروج': 'Out', 'مستمر': 'Loop', 'بسيط': 'Clean', 'حدود': 'Outline', 'ظل': 'Shadow', 'توهج': 'Glow', 'ألوان': 'Color', 'تدرج': 'Gradient', 'صندوق': 'Box', 'اجتماعي': 'Social', 'عربي': 'Arabic'
 };
 const AR_RE = /[؀-ۿ]/;
 const escRe = k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
