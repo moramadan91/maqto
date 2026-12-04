@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>BGTaskSchedulerPermittedIdentifiers</key>
+  <array><string>app.maqto.editor.export.*</string></array>
   <key>NSSpeechRecognitionUsageDescription</key>
 	<string>Maqto turns the speech in your videos into captions.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

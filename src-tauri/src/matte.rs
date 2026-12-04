@@ -242,7 +242,11 @@ pub async fn slow_raw(request: tauri::ipc::Request<'_>) -> R<tauri::ipc::Respons
     let hd = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<usize>().ok()).ok_or_else(|| format!("missing {k}"));
     let (w, h, n) = (hd("w")?, hd("h")?, hd("n")?);
     let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("expected raw frames".into()) };
-    if w == 0 || h == 0 || !(2..=8).contains(&n) || b.len() != w * h * 8 { return Err("bad frames".into()); }
+    if w == 0 || h == 0 || w > 4096 || h > 4096 { return Err("bad dimensions".into()); }
+    if !(2..=8).contains(&n) { return Err("bad frames".into()); }
+    let frame = w.checked_mul(h).and_then(|v| v.checked_mul(4)).ok_or("bad dimensions")?;
+    let total = frame.checked_mul(2).ok_or("bad dimensions")?;
+    if b.len() != total { return Err("bad frames".into()); }
     if SLOW_MODEL.is_empty() { return Err("slow motion model is in the phone app only".into()); }
     let b = b.clone();
     tauri::async_runtime::spawn_blocking(move || -> R<tauri::ipc::Response> {
@@ -255,15 +259,18 @@ pub async fn slow_raw(request: tauri::ipc::Request<'_>) -> R<tauri::ipc::Respons
         }
         let sess = g.as_mut().unwrap();
         // the network wants sides in multiples of 64: pad by repeating the edge, crop back after
-        let (pw, ph) = ((w + 63) / 64 * 64, (h + 63) / 64 * 64);
-        let pn = pw * ph;
+        let pw = w.checked_add(63).ok_or("bad dimensions")? / 64 * 64;
+        let ph = h.checked_add(63).ok_or("bad dimensions")? / 64 * 64;
+        let pn = pw.checked_mul(ph).ok_or("bad dimensions")?;
+        if pn > 4096 * 4096 { return Err("bad dimensions".into()); }
         let planar = |f: &[u8]| {
             let mut x = vec![0f32; 3 * pn];
             for y in 0..ph { let r = y.min(h - 1) * w; for xx in 0..pw { let p = (r + xx.min(w - 1)) * 4; for c in 0..3 { x[c * pn + y * pw + xx] = f[p + c] as f32 / 255.0; } } }
             x
         };
-        let (a, c) = (planar(&b[..w * h * 4]), planar(&b[w * h * 4..]));
-        let mut out = Vec::with_capacity((n - 1) * w * h * 4);
+        let (a, c) = (planar(&b[..frame]), planar(&b[frame..]));
+        let need = (n - 1).checked_mul(frame).ok_or("bad dimensions")?;
+        let mut out = Vec::with_capacity(need);
         for k in 1..n {
             let t0 = ort::value::Tensor::from_array(([1usize, 3, ph, pw], a.clone())).map_err(err)?;
             let t1 = ort::value::Tensor::from_array(([1usize, 3, ph, pw], c.clone())).map_err(err)?;

@@ -183,7 +183,7 @@ html { touch-action: manipulation; } /* an app, not a page: no double-tap or pin
 .clip.sel::before, .clip.sel::after { content: ""; position: absolute; top: 0; bottom: 0; width: 8px; background: #fff; z-index: 2; }
 .clip.sel::before { left: 0; border-radius: 8px 0 0 8px; } .clip.sel::after { right: 0; border-radius: 0 8px 8px 0; }
 .clip.v { background-image: repeating-linear-gradient(90deg, transparent 0 calc(var(--pps) - 1px), rgba(0,0,0,.4) calc(var(--pps) - 1px) var(--pps)), radial-gradient(circle at 70% 30%, hsl(calc(var(--h) + 180) 70% 70% / .3), transparent 50%), linear-gradient(120deg, hsl(var(--h) 55% 44%), hsl(calc(var(--h) + 40) 60% 17%)); }
-.clip.v .fs { position: absolute; inset: 0; display: flex; overflow: hidden; pointer-events: none; }
+.clip.v .fs { position: absolute; inset: 0; display: flex; overflow: hidden; pointer-events: none; z-index: 0; }
 .clip.v .fs i { flex: none; width: 40px; height: 100%; background-size: cover; background-position: center; }
 .clip.v .du { position: absolute; top: 50%; transform: translateY(-50%); left: 6px; font-size: 9.5px; background: rgba(0,0,0,.5); padding: 0 5px; border-radius: 5px; font-variant-numeric: tabular-nums; }
 .clip.v .ph8 { position: absolute; bottom: 4px; left: 6px; width: 14px; height: 12px; }
@@ -434,6 +434,7 @@ for (let n = 0; n < 21; n++) LIB.push({ id: 'v' + n, kind: 'video', h: Math.floo
 for (let n = 0; n < 15; n++) LIB.push({ id: 'p' + n, kind: 'photo', h: Math.floor(R() * 360), dur: 3 });
 for (let n = 0; n < 6; n++) LIB.push({ id: 'l' + n, kind: 'live', h: Math.floor(R() * 360), dur: 3 });
 const media = id => LIB.find(m => m.id === id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const REAL = !!window.__TAURI_INTERNALS__;
 let realN = 0;
 function loadFile(f, id = 'r' + Date.now().toString(36) + realN++) { // a picked photo or video becomes a library entry with its own element to draw from
@@ -453,9 +454,9 @@ function sysPick() { // iOS shows its own photo picker here: no permission promp
   inp.onchange = async () => {
     const got = (await Promise.all([...inp.files].map(f => loadFile(f)))).filter(Boolean);
     if (!got.length) return toast('مقدرناش نفتح الملفات دي');
-    LIB.push(...got); pk.sel = got.map(m => m.id);
-    commitPick();
+    LIB.push(...got);
     for (const m of got) { if (!(await saveMedia(m))) toast('مقدرناش نحفظ الملف في المشروع'); thumbQ = thumbQ.then(() => makeThumbs(m)); }
+    pk.sel = got.map(m => m.id); commitPick();
   };
   inp.click();
 }
@@ -507,20 +508,22 @@ const idb = REAL ? new Promise(res => { try { const r = indexedDB.open('maqto', 
 async function idbDo(mode, fn) { const db = await idb; if (!db) return null; return new Promise(res => { try { const tx = db.transaction('media', mode), q = fn(tx.objectStore('media')); tx.oncomplete = () => res(q.result ?? null); tx.onerror = tx.onabort = () => res(null); } catch { res(null); } }); }
 const saveMedia = m => idbDo('readwrite', st => st.put({ id: m.id, kind: m.kind, dur: m.dur, w: m.w, hh: m.hh, h: m.h, blob: m.blob, thumbs: m.thumbs || null }, m.id));
 async function ensureMedia(id) {
-  if (media(id)) return;
+  const current = media(id); if (current && (current.kind !== 'video' && current.kind !== 'photo' || current.el)) return;
   const r = await idbDo('readonly', st => st.get(id)); if (!r || !r.blob) return console.warn('media missing', id);
   // WebKit won't play a video straight from a stored blob: copy it into memory first
   let f; try { f = new Blob([await r.blob.arrayBuffer()], { type: r.blob.type || (r.kind === 'photo' ? 'image/jpeg' : 'video/mp4') }); } catch (e) { return console.warn('media read', id, e); }
-  if (r.kind === 'audio') { LIB.push({ id, kind: 'audio', h: 0, dur: r.dur, blob: f }); return; }
+  if (r.kind === 'audio') { const m = { id, kind: 'audio', h: 0, dur: r.dur, blob: f }; try { m.abuf = await ac().decodeAudioData(await f.arrayBuffer()); } catch { m.abuf = null; } LIB.push(m); return; }
   if (r.kind === 'mask') { LIB.push({ id, kind: 'mask', h: 0, dur: 0, blob: f, bytes: new Uint8Array(await f.arrayBuffer()) }); return; }
   const m = await loadFile(f, id); if (!m) return console.warn('media load', id);
-  m.thumbs = r.thumbs; LIB.push(m); if (!m.thumbs) thumbQ = thumbQ.then(() => makeThumbs(m));
+  m.thumbs = r.thumbs;
+  if (current) Object.assign(current, m); else LIB.push(m);
+  if (!m.thumbs) thumbQ = thumbQ.then(() => makeThumbs(current || m));
 }
 const fmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${String(m).padStart(2, '0')}:${String(Math.floor(s - m * 60)).padStart(2, '0')}`; };
 const fmt1 = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${String(m).padStart(2, '0')}:${(s - m * 60).toFixed(1).padStart(4, '0')}`; };
 
 let uid = 100;
-const vclip = (mid, base) => { const m = media(mid); return { id: uid++, lane: 'v', mid, h: m.h, kind: m.kind, base: base ?? m.dur, speed: 1, vol: 100, start: 0, off: 0, trans: null }; };
+const vclip = (mid, base) => { const m = media(mid); return { id: uid++, lane: 'v', mid, h: m?.h ?? 200, kind: m?.kind || 'video', base: base ?? m?.dur ?? 3, speed: 1, vol: 100, start: 0, off: 0, trans: null }; };
 const projects = [
   { id: 1, name: 'إعلان المحل', when: 'مثال', ar: '9/16', filter: null, items: [vclip('v2', 4), vclip('v5', 3.5), vclip('p1'), { id: uid++, lane: 'a1', kind: 'music', name: 'موسيقى هادية', start: 0, base: 10.5, speed: 1, vol: 100, c: '--audio' }, { id: uid++, lane: 't1', kind: 'text', name: 'خصم 30%', start: 1, base: 3, speed: 1 }, Object.assign(vclip('p4'), { lane: 'o1', start: 5, base: 2.5 })] },
   { id: 2, name: 'رحلة الساحل', when: 'مثال', ar: '9/16', filter: 'دافي', items: [vclip('v8', 5), vclip('v11', 4), vclip('v14', 6)] }
@@ -528,7 +531,12 @@ const projects = [
 
 /* ---------- navigation ---------- */
 const SCREENS = ['home', 'projects', 'picker', 'editor', 'done'];
+function releaseUnusedVideoMedia() {
+  const keep = new Set(projects.flatMap(p => p.items.flatMap(i => refs(i))));
+  for (const m of LIB) if (m.el && m.kind === 'video' && !keep.has(m.id)) { m.el.pause(); m.el.removeAttribute('src'); m.el.load(); m.el.remove(); if (m.url) URL.revokeObjectURL(m.url); m.el = null; m.url = null; }
+}
 function go(s) {
+  if (P && !$('#editor').hidden && s !== 'editor') { saveProjectsNow(); releaseUnusedVideoMedia(); }
   SCREENS.forEach(k => $('#' + k).hidden = k !== s);
   document.body.classList.toggle('motion-paused', s !== 'home');
   $('#tabs').hidden = !(s === 'home' || s === 'projects');
@@ -546,7 +554,7 @@ $('#tgrid').onclick = e => { const b = e.target.closest('button'); if (!b) retur
 let pendingTool = null;
 function renderHome() {
   $('#recentWrap').hidden = !projects.length;
-  $('#recent').innerHTML = projects.slice(0, 8).map(p => `<button data-p="${p.id}"><div class="thumb" style="${cardBg(p)}"></div>${p.name}</button>`).join('');
+  $('#recent').innerHTML = projects.slice(0, 8).map(p => `<button data-p="${p.id}"><div class="thumb" style="${cardBg(p)}"></div>${esc(p.name)}</button>`).join('');
 }
 $('#recent').onclick = e => { const b = e.target.closest('button'); if (b) openProject(projects.find(p => p.id === +b.dataset.p)); };
 $('#newv').onclick = () => { pendingTool = null; startNew(); };
@@ -556,7 +564,7 @@ $('#fab').onclick = () => { pendingTool = null; startNew(); };
 const pDur = p => Math.max(0, ...p.items.map(i => i.start + i.base / i.speed));
 function renderProjects() {
   $('#pcount').textContent = projects.length ? projects.length + ' مشروع' : '';
-  $('#plist').innerHTML = projects.length ? projects.map(p => { packOf(p); return `<div class="prow"><button class="pcard glass" data-p="${p.id}"><span class="thumb" style="${cardBg(p)}"></span><div><b>${p.name}</b><span>${fmt(pDur(p))} · ${p.when}</span></div>${ico('chev')}</button><button class="pdel glass" data-del="${p.id}" aria-label="حذف المشروع">${ico('del')}</button></div>`; }).join('')
+  $('#plist').innerHTML = projects.length ? projects.map(p => { packOf(p); return `<div class="prow"><button class="pcard glass" data-p="${p.id}"><span class="thumb" style="${cardBg(p)}"></span><div><b>${esc(p.name)}</b><span>${fmt(pDur(p))} · ${p.when}</span></div>${ico('chev')}</button><button class="pdel glass" data-del="${p.id}" aria-label="حذف المشروع">${ico('del')}</button></div>`; }).join('')
     : `<div class="empty">${ico('folder')}<b>مفيش مشاريع لسه</b>مشاريعك بتتحفظ هنا على موبايلك أول ما تبدأ.</div>`;
 }
 $('#plist').onclick = e => {
@@ -564,12 +572,13 @@ $('#plist').onclick = e => {
   const b = e.target.closest('[data-p]'); if (b) openProject(projects.find(p => p.id === +b.dataset.p));
 };
 // the files a project saved inside the app (not used by any other project)
-const ownMedia = p => [...new Set(p.items.map(i => i.mid).filter(Boolean))].filter(id => !projects.some(q => q !== p && q.items.some(i => i.mid === id)));
+const refs = i => [i.mid, i.cut?.mid, i.slowFrom?.mid, i.slowFrom?.cut?.mid].filter(Boolean);
+const ownMedia = p => [...new Set(p.items.flatMap(refs))].filter(id => !projects.some(q => q !== p && q.items.some(i => refs(i).includes(id))));
 async function askDelete(p) {
   if (!p) return;
   const v = $('#veil'), mine = REAL ? ownMedia(p) : [];
   let mb = 0; for (const id of mine) { const r = await idbDo('readonly', st => st.get(id)); if (r && r.blob) mb += r.blob.size / 1048576; }
-  v.innerHTML = `<div class="alert glass"><div class="ic" style="background:#ff7a8a">${ico('del')}</div><b>تمسح المشروع ده؟</b><p><span>${p.name}</span> · <span>المشروع هيتمسح ومش هيرجع.</span></p>`
+  v.innerHTML = `<div class="alert glass"><div class="ic" style="background:#ff7a8a">${ico('del')}</div><b>تمسح المشروع ده؟</b><p><span>${esc(p.name)}</span> · <span>المشروع هيتمسح ومش هيرجع.</span></p>`
     + (mine.length ? `<label class="xchk"><input type="checkbox" id="dMed" checked><span><span>امسح كمان الفيديوهات المحفوظة للمشروع ده</span> <bdi dir="ltr">(${mine.length} · ${mb.toFixed(mb < 10 ? 1 : 0)} MB)</bdi><small>بيوفر مساحة على موبايلك. الفيديوهات الأصلية في الصور مش هتتمسح.</small></span></label>` : '')
     + `<div class="opts"><button class="pri" id="dYes" style="background:#ff7a8a">امسح</button><button class="no" id="dNo">إلغاء</button></div></div>`;
   v.hidden = false; v.onclick = e => { if (e.target === v) v.hidden = true; };
@@ -579,7 +588,7 @@ async function askDelete(p) {
     projects.splice(projects.indexOf(p), 1);
     if (files) for (const id of mine) {
       await idbDo('readwrite', st => st.delete(id));
-      const m = media(id); if (m) { if (m.el) { m.el.pause?.(); m.el.removeAttribute('src'); m.el.remove?.(); } URL.revokeObjectURL(m.url); LIB.splice(LIB.indexOf(m), 1); }
+      const m = media(id); if (m) { m.el?.pause?.(); if (m.el) { m.el.removeAttribute('src'); m.el.load?.(); m.el.remove?.(); } if (m.url) URL.revokeObjectURL(m.url); LIB.splice(LIB.indexOf(m), 1); }
     }
     if (REAL) store.set('maqto-projects', JSON.stringify(projects));
     v.hidden = true; renderProjects(); toast('اتمسح المشروع');
@@ -620,6 +629,7 @@ if (REAL) { projects.length = 0; try { projects.push(...JSON.parse(store.get('ma
 function coverOf(p) { const v = p.items.find(i => i.lane === 'v'), m = v && media(v.mid); return m && m.thumbs ? m.thumbs[0].u : p.cover || null; }
 const cardBg = p => `--h:${p.items.find(i => i.lane === 'v')?.h ?? 200}${p.cover ? `;background-image:url(${p.cover});background-size:cover;background-position:center` : ''}`;
 let saveT = 0;
+function saveProjectsNow() { if (!REAL) return; clearTimeout(saveT); saveT = 0; for (const p of projects) p.cover = coverOf(p); store.set('maqto-projects', JSON.stringify(projects)); }
 function saveProjects() { if (!REAL) return; clearTimeout(saveT); saveT = setTimeout(() => { for (const p of projects) p.cover = coverOf(p); store.set('maqto-projects', JSON.stringify(projects)); }, 300); }
 $('#tray').onclick = e => {
   const rm = e.target.closest('[data-rm]'); if (rm) { pk.sel = pk.sel.filter(x => x !== rm.dataset.rm); return renderPicker(); }
@@ -627,6 +637,7 @@ $('#tray').onclick = e => {
 };
 function commitPick() {
   {
+    if (pk.mode === 'replace') { const c = P.items.find(i => i.id === pk.target), m = media(pk.sel[0]); if (!c || !m) return; snap(); c.mid = m.id; c.kind = m.kind; c.h = m.h; c.off = 0; c.base = m.dur; c.speed = 1; delete c.cut; delete c.stab; delete c.slowFrom; c.freeze = false; MKC.delete(c.id); go('editor'); render(); return toast('اتبدل الكليب'); }
     if (pk.mode === 'overlay') { snap(); let s0 = t; for (const id of pk.sel) { const c = vclip(id); c.start = s0; c.lane = freeLane('o', s0, c.base); P.items.push(c); s0 += c.base; } go('editor'); render(); return toast('اتضافت كطبقة فوق الفيديو'); }
     if (pk.adding) { const v = P.items.filter(i => i.lane === 'v'); snap(); const at = v.findIndex(i => t < i.start + dur(i)); const clips = pk.sel.map(id => vclip(id)); const idx = at < 0 ? P.items.length : P.items.indexOf(v[at]) + 1; P.items.splice(idx, 0, ...clips); go('editor'); render(); return toast(`اتضاف ${clips.length} بعد الكليب الحالي`); }
     const p = { id: Date.now(), name: 'مشروع ' + (projects.length + 1), when: 'النهارده', ar: '9/16', filter: null, items: pk.sel.map(id => vclip(id)) };
@@ -637,6 +648,7 @@ $('#pkClose').onclick = () => go(pk.adding ? 'editor' : 'home');
 $('#limEdit').onclick = () => { granted = 'all'; $('#limited').hidden = true; renderPicker(); toast('دلوقتي ماكتو شايف كل الصور'); };
 
 /* ---------- editor model ---------- */
+const busy = new Set();
 let P = null, t = 0, playing = false, pps = 48, sel = null, hist = [], fut = [], safeMode = 0;
 const dur = i => i.base / i.speed;
 let magnet = true, snapOn = true;
@@ -644,11 +656,12 @@ let magnet = true, snapOn = true;
 function packLane(l) { if (l === 'v' || !'oa'.includes(l[0])) return; const its = P.items.filter(i => i.lane === l).sort((a, b) => a.start - b.start); let at = its.length ? its[0].start : 0; for (const i of its) { i.start = Math.max(at, 0); at = i.start + dur(i); } }
 function packOf(p) { let at = 0; for (const i of p.items.filter(i => i.lane === 'v')) { i.start = at; at += i.base / i.speed; } }
 const total = () => Math.max(.1, ...P.items.map(i => i.start + dur(i)));
-const snap = () => { hist.push(JSON.stringify(P.items)); fut = []; updUndo(); };
+const snap = () => { P.rev = (P.rev || 0) + 1; hist.push(JSON.stringify(P.items)); fut = []; updUndo(); };
 function updUndo() { $('#cUndo').disabled = !hist.length; $('#cRedo').disabled = !fut.length; }
 async function openProject(p) { // the real app loads the project's files from the phone first
-  if (REAL) await Promise.all([...new Set(p.items.flatMap(i => [i.mid, i.cut && i.cut.mid, i.slowFrom && i.slowFrom.mid, i.slowFrom && i.slowFrom.cut && i.slowFrom.cut.mid]).filter(Boolean))].map(ensureMedia));
-  openNow(p);
+  let missing = 0;
+  if (REAL) { const ids = [...new Set(p.items.flatMap(i => [i.mid, i.cut?.mid, i.slowFrom?.mid, i.slowFrom?.cut?.mid]).filter(Boolean))]; await Promise.all(ids.map(ensureMedia)); missing = ids.filter(id => !media(id)).length; }
+  openNow(p); if (missing) toast(`${missing} ملف${missing === 1 ? '' : 'ات'} مفقود`);
 }
 function openNow(p) {
   P = p; t = 0; sel = null; hist = []; fut = []; playing = false;
@@ -726,9 +739,9 @@ function wave(i) {
 function clipHtml(i, half) {
   const pos = `left:${half + i.start * pps}px;width:${Math.max(dur(i) * pps - 2, 12)}px`, s = (i.id === sel ? ' sel' : '') + (i.hide ? ' off' : '');
   if (isVis(i.lane)) return `<div class="clip v${i.lane === 'v' ? '' : ' ov'}${s}" data-id="${i.id}" style="${pos};--h:${i.h}">${strip(i)}<span class="du">${dur(i).toFixed(1)}s${i.speed !== 1 ? ' · ' + i.speed + 'x' : ''}</span></div>`;
-  if (i.lane[0] === 'a') return `<div class="clip a${s}" data-id="${i.id}" style="${pos};--c:var(${i.c})">${wave(i)}<span>${i.name}</span></div>`;
-  if (i.lane[0] === 'e') return `<div class="clip e${s}" data-id="${i.id}" style="${pos}"><span>${i.fx ? fxName(i.fx.id) : i.name}</span></div>`;  // fx label follows the current language
-  return `<div class="clip t${i.kind === 'sticker' ? ' st' : ''}${s}" data-id="${i.id}" style="${pos}"><span>${i.name}</span></div>`;
+  if (i.lane[0] === 'a') return `<div class="clip a${s}" data-id="${i.id}" style="${pos};--c:var(${i.c})">${wave(i)}<span>${esc(i.name)}</span></div>`;
+  if (i.lane[0] === 'e') return `<div class="clip e${s}" data-id="${i.id}" style="${pos}"><span>${esc(i.fx ? fxName(i.fx.id) : i.name)}</span></div>`;  // fx label follows the current language
+  return `<div class="clip t${i.kind === 'sticker' ? ' st' : ''}${s}" data-id="${i.id}" style="${pos}"><span>${esc(i.name)}</span></div>`;
 }
 sc.addEventListener('scroll', () => { stick(); if (zoomScroll) { zoomScroll = false; return; } if (g && g.type === 'pinch') return; if (playing) return; t = Math.max(0, Math.min((sc.scrollLeft + phOff) / pps, total())); endLine(); requestDraw(); });
 /* playhead handle: grab the arrows and the line itself walks over the timeline; let go and the timeline glides so it sits in the middle again */
@@ -903,10 +916,10 @@ function tool(k) {
   switch (k) {
     case 'editsel': { const v = vAt(); return v ? select(v.id) : toast('ضيف كليب الأول'); }
     case 'split': {
-      const c = it || vAt(), at = t - c.start;
+      const c = it || vAt(); if (!c) return toast('ضيف كليب الأول'); const at = t - c.start;
       if (at < .2 || at > dur(c) - .2) return toast('حط الخط الأبيض جوه الكليب الأول');
-      snap(); const b = { ...c, id: uid++, start: t, base: (dur(c) - at) * c.speed, off: (c.off || 0) + at * c.speed, trans: c.trans }; c.base = at * c.speed; c.trans = null;
-      P.items.splice(P.items.indexOf(c) + 1, 0, b); toast('اتقص عند ' + fmt1(t)); return render();
+      snap(); const b = { ...c, id: uid++, start: t, base: (dur(c) - at) * c.speed, off: (c.off || 0) + at * c.speed, trans: null }; c.base = at * c.speed;
+      b.trans = c.trans; c.trans = null; P.items.splice(P.items.indexOf(c) + 1, 0, b); toast('اتقص عند ' + fmt1(t)); return render();
     }
     case 'speed': return needClip(c => { snap(); c.speed = { 1: 2, 2: .5, .5: 1 }[c.speed]; toast('السرعة ' + c.speed + 'x'); });
     case 'mute': return needClip(c => { snap(); c.mute = !c.mute; toast(c.mute ? 'اتكتم الصوت' : 'رجع الصوت'); renderDock(); });
@@ -914,7 +927,7 @@ function tool(k) {
     case 'vol': return needClip(c => { snap(); c.vol = { 100: 50, 50: 0, 0: 100 }[c.vol]; toast('مستوى الصوت ' + c.vol + '%'); });
     case 'dup': return needClip(c => { snap(); const n = { ...c, id: uid++, start: c.start + dur(c) }; P.items.splice(P.items.indexOf(c) + 1, 0, n); place(n); toast('اتعمل نسخة'); });
     case 'del': if (!it) return; snap(); P.items = P.items.filter(i => i !== it); toast('اتحذف'); return select(null);
-    case 'replace': return openPicker('main');
+    case 'replace': pk.target = it?.id; return openPicker('replace');
     case 'overlay': return openPicker('overlay');
     case 'text': case 'textedit': return textSheet(k === 'textedit' ? it : null);
     case 'audio': return audioSheet();
@@ -927,7 +940,7 @@ function tool(k) {
     case 'ratio': return ratioSheet();
     case 'record': return recSheet();
     case 'trimL': case 'trimR': { // like desktop: drop the part before / after the white line
-      const c = it || vAt(), at = t - c.start;
+      const c = it || vAt(); if (!c) return toast('ضيف كليب الأول'); const at = t - c.start;
       if (at < .1 || at > dur(c) - .1) return toast('حط الخط الأبيض جوه الكليب الأول');
       snap();
       if (k === 'trimR') c.base = at * c.speed; else { c.base -= at * c.speed; c.off = (c.off || 0) + at * c.speed; if (c.lane !== 'v') c.start = t; }
@@ -954,11 +967,12 @@ function tool(k) {
       if (!REAL) return toast('الضوضاء اتشالت من الصوت');
       if (!m || m.kind !== 'video') return toast('اختار كليب فيه صوت');
       if (c.dn) { snap(); c.dn = false; toast('رجع الصوت الأصلي'); return render(); }
-      if (dnBusy) return; dnBusy = true; toast('بننضف الصوت…');
+      if (busy.has('denoise')) return toast('لسه شغّال…'); busy.add('denoise'); const proj0 = P; toast('بننضف الصوت…');
       cleanBuf(m).then(b => {
         if (!b) return toast('الكليب ده مفيهوش صوت');
+        if (P !== proj0 || !P.items.includes(c)) return;
         snap(); c.dn = true; toast('الضوضاء اتشالت من الصوت'); render();
-      }).catch(e => toast('التنقية فشلت: ' + (e && e.message || e))).finally(() => { dnBusy = false; });
+      }).catch(e => toast('التنقية فشلت: ' + (e && e.message || e))).finally(() => busy.delete('denoise'));
       return;
     }
     case 'slow': return slowRun();
@@ -968,12 +982,15 @@ function tool(k) {
 
 /* sheets */
 function sheet(title, html, ok) {
+  sheetRun++;
   $('#shT').textContent = title; $('#shB').innerHTML = html; $('#sheet').hidden = false;
   $('#shOk').onclick = () => { if (ok) ok(); closeSheet(); };
 }
-function closeSheet() { $('#sheet').hidden = true; }
+let transCancel = null, sheetRun = 0;
+function resetSheet(run) { if (run !== sheetRun) return; $('#shB').querySelectorAll('button').forEach(b => b.disabled = false); $('#shB').querySelectorAll('.prog').forEach(b => b.hidden = true); }
+function closeSheet() { if (transCancel) { transCancel(); transCancel = null; } $('#sheet').hidden = true; }
 function textSheet(edit) {
-  sheet(edit ? 'تعديل النص' : 'إضافة نص', `<div class="field"><input id="txIn" maxlength="40" placeholder="اكتب النص هنا" value="${edit ? edit.name : ''}"></div>`, () => {
+  sheet(edit ? 'تعديل النص' : 'إضافة نص', `<div class="field"><input id="txIn" maxlength="40" placeholder="اكتب النص هنا" value="${esc(edit ? edit.name : '')}"></div>`, () => {
     const v = $('#txIn').value.trim(); if (!v) return;
     snap(); if (edit) edit.name = v; else P.items.push({ id: uid++, lane: freeLane('t', t, 3), kind: 'text', name: v, start: t, base: 3, speed: 1 });
     toast(edit ? 'اتعدل النص' : 'اتضاف النص'); render();
@@ -981,13 +998,14 @@ function textSheet(edit) {
   setTimeout(() => $('#txIn')?.focus(), 50);
 }
 function audioSheet() {
-  const L = [['music', 'موسيقى هادية', 'هادية · 0:30'], ['music', 'إيقاع سريع', 'حماسية · 0:24'], ['music', 'بيانو', 'عاطفية · 0:40'], ['mic', 'تسجيل صوتك', 'سجّل تعليق على الفيديو'], ['share', 'من ملفاتك', 'MP3 أو صوت من فيديو']];
+  const L = [['mic', 'تسجيل صوتك', 'سجّل تعليق على الفيديو'], ['share', 'من ملفاتك', 'MP3 أو صوت من فيديو']];
   sheet('صوت', `<div class="list">${L.map(([i, n, s], k) => `<button data-n="${k}"><span class="ic2">${ico(i)}</span><span><b>${n}</b><span>${s}</span></span></button>`).join('')}</div>`);
   $('#shB').onclick = e => {
     const b = e.target.closest('[data-n]'); if (!b) return;
-    const k = +b.dataset.n, name = k === 3 ? 'تعليق صوتي' : L[k][1];
-    if (k === 3 && REAL) return recSheet();
-    snap(); const st0 = k === 3 ? t : 0, b0 = k === 3 ? 4 : Math.min(total(), 30); P.items.push({ id: uid++, lane: freeAudioLane(st0, b0), kind: k === 3 ? 'voice' : 'music', name, start: st0, base: b0, speed: 1, vol: 100, c: k === 3 ? '--voice' : '--audio' });
+    const k = +b.dataset.n, name = k === 0 ? 'تعليق صوتي' : 'صوت من ملفاتك';
+    if (k === 0 && REAL) return recSheet();
+    if (k === 1 && REAL) { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'audio/*'; const proj0 = P; inp.onchange = async () => { const f = inp.files?.[0]; if (!f) return; const m = { id: 'r' + Date.now().toString(36) + realN++, kind: 'audio', h: 0, dur: 30, blob: f }; try { const ab = await ac().decodeAudioData(await f.arrayBuffer()); m.abuf = ab; m.dur = ab.duration; } catch { return toast('مقدرناش نفتح الملف ده'); } if (P !== proj0) return; LIB.push(m); if (!(await saveMedia(m))) toast('مقدرناش نحفظ الملف في المشروع'); snap(); P.items.push({ id: uid++, lane: freeAudioLane(t, m.dur), kind: 'music', mid: m.id, name, start: t, base: m.dur, speed: 1, vol: 100, c: '--audio' }); closeSheet(); render(); toast('اتضاف ' + name); }; inp.click(); return; }
+    snap(); const st0 = t, b0 = 4; P.items.push({ id: uid++, lane: freeAudioLane(st0, b0), kind: 'voice', name, start: st0, base: b0, speed: 1, vol: 100, c: '--voice' });
     closeSheet(); toast('اتضاف ' + name); render();
   };
 }
@@ -995,12 +1013,12 @@ function audioSheet() {
 function recSheet() {
   if (!REAL) { snap(); P.items.push({ id: uid++, lane: freeAudioLane(t, 4), kind: 'voice', name: 'تعليق صوتي', start: t, base: 4, speed: 1, vol: 100, c: '--voice' }); closeSheet(); toast('اتضاف تعليق صوتي'); return render(); }
   sheet('تسجيل صوت', `<div class="list"><button id="recB"><span class="ic2">${ico('mic')}</span><span><b id="recL">ابدأ التسجيل</b><span id="recS">الفيديو هيشتغل وانت بتتكلم</span></span></button></div>`);
-  let r = null, st = null, t0 = 0, w0 = 0, iv = 0, done = false;
+  let r = null, st = null, t0 = 0, w0 = 0, iv = 0, done = false, recordProject = P;
   const finish = async () => {
     if (!r || done) return; done = true; clearInterval(iv);
-    const parts = [], ended = new Promise(z => { r.onstop = z; }); r.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
-    r.stop(); await ended; st.getTracks().forEach(k => k.stop()); if (playing) togglePlay();
-    const blob = new Blob(r.parts.concat(parts), { type: r.mimeType || 'audio/mp4' });
+    const ended = new Promise(z => { r.onstop = z; });
+    r.stop(); await ended; st?.getTracks().forEach(k => k.stop()); if (P !== recordProject) return; if (playing) togglePlay();
+    const blob = new Blob(r.parts, { type: r.mimeType || 'audio/mp4' });
     let buf; try { buf = await ac().decodeAudioData(await blob.arrayBuffer()); } catch { buf = null; }
     if (!buf || buf.duration < .3) { closeSheet(); return toast('التسجيل قصير أوي'); }
     const m = { id: 'r' + Date.now().toString(36) + realN++, kind: 'audio', h: 0, dur: +buf.duration.toFixed(2), blob, abuf: buf };
@@ -1011,10 +1029,11 @@ function recSheet() {
   $('#shOk').onclick = () => { if (r) finish(); else closeSheet(); };
   $('#recB').onclick = async () => {
     if (r) return finish();
+    if (!window.MediaRecorder) return toast('التسجيل مش متاح على الموبايل ده');
     try { st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
     catch { return toast('اسمح لماكتو بالمايك من الإعدادات'); }
-    const mime = ['audio/mp4', 'audio/webm'].find(k => MediaRecorder.isTypeSupported(k));
-    r = new MediaRecorder(st, mime ? { mimeType: mime } : undefined); r.parts = []; r.ondataavailable = e => { if (e.data.size) r.parts.push(e.data); };
+    const mime = ['audio/mp4', 'audio/webm'].find(k => window.MediaRecorder.isTypeSupported(k));
+    try { r = new MediaRecorder(st, mime ? { mimeType: mime } : undefined); } catch (e) { st.getTracks().forEach(k => k.stop()); return toast('التسجيل مش متاح على الموبايل ده'); } r.parts = []; r.ondataavailable = e => { if (e.data.size) r.parts.push(e.data); };
     t0 = t >= total() - .05 ? 0 : t; t = t0; r.start(1000); w0 = performance.now(); if (!playing) togglePlay();
     $('#recL').textContent = 'وقف التسجيل';
     iv = setInterval(() => { if ($('#sheet').hidden) return finish(); $('#recS').textContent = '● ' + fmt1((performance.now() - w0) / 1000); }, 100);
@@ -1022,13 +1041,13 @@ function recSheet() {
 }
 function captionSheet() {
   sheet('كابشن تلقائي', `<div class="list"><button data-l="ar"><span class="ic2">${ico('cc')}</span><span><b>كابشن بالعربي</b><span>من كلام الفيديو، على التايم لاين</span></span></button><button data-l="en"><span class="ic2">${ico('cc')}</span><span><b>English captions</b><span>From the speech in your video</span></span></button></div><p class="hint" id="capL" hidden></p><div class="prog" hidden id="capP"><i></i></div>`);
-  let busy = false;
-  document.querySelectorAll('[data-l]').forEach(b => b.onclick = async () => {
-    if (busy) return; busy = true; $('#capP').hidden = false;
+  $('#shB').querySelectorAll('[data-l]').forEach(b => b.onclick = async () => {
+    if (busy.has('captions')) return toast('لسه شغّال…'); busy.add('captions'); const proj0 = P, run = sheetRun; $('#capP').hidden = false;
     const bar = p => { $('#capP i').style.width = Math.round(p * 100) + '%'; };
     try {
       const words = REAL ? await speechWords(b.dataset.l, bar) : fakeWords();
       if (!words.length) { toast('مالقيناش كلام في الفيديو'); return; }
+      if (P !== proj0) { resetSheet(run); return; }
       snap(); P.items = P.items.filter(i => i.kind !== 'caption');
       const caps = groupCaps(words);
       for (const c of caps) P.items.push({ id: uid++, lane: freeLane('t', c.s, c.e - c.s), kind: 'caption', name: c.w, start: c.s, base: c.e - c.s, speed: 1 });
@@ -1036,7 +1055,7 @@ function captionSheet() {
     } catch (e) {
       const m = String(e && e.message || e);
       toast(m === 'denied' ? 'اسمح لماكتو بالتعرف على الكلام من الإعدادات' : m === 'nosound' ? 'الفيديو مفيهوش صوت' : m === 'net' ? 'تحميل موديل الكلام وقف، اتأكد من النت وجرب تاني' : m === 'unavailable' ? 'التعرف على الكلام مش متاح دلوقتي، جرب تاني' : 'الكابشن فشل: ' + m);
-    } finally { busy = false; const pb = $('#capP'); if (pb) pb.hidden = true; const pl = $('#capL'); if (pl) pl.hidden = true; }
+    } finally { busy.delete('captions'); if (run === sheetRun) { const pb = $('#capP'); if (pb) pb.hidden = true; const pl = $('#capL'); if (pl) pl.hidden = true; } }
   });
 }
 function fakeWords() { // mockup only
@@ -1049,14 +1068,14 @@ async function speechWords(lang, bar) {
   if (!buf) throw new Error('nosound');
   listenProg();
   if (!(await I.invoke('model_ready', { model: M }))) {
-    say('بننزل موديل الكلام (550 ميجا) مرة واحدة، بعدها بيشتغل من غير نت'); onProg = q => q.label === 'model' && bar(q.p);
-    try { await I.invoke('model_download', { model: M }); } catch { onProg = null; throw new Error('net'); }
+    say('بننزل موديل الكلام (550 ميجا) مرة واحدة، بعدها بيشتغل من غير نت'); onProg.set('model', q => bar(q.p));
+    try { await I.invoke('model_download', { model: M }); } catch { onProg.delete('model'); throw new Error('net'); }
   }
-  say('بنسمع الكلام ونكتبه…'); bar(0); onProg = q => q.label === 'asr' && bar(q.p);
+  say('بنسمع الكلام ونكتبه…'); bar(0); onProg.set('asr', q => bar(q.p));
   try {
     const d = buf.getChannelData(0);
     return MaqtoShared.parseWhisper(JSON.parse(await I.invoke('whisper_words', new Uint8Array(d.buffer, d.byteOffset, d.byteLength), { headers: { lang } })));
-  } finally { onProg = null; bar(1); }
+  } finally { onProg.delete('model'); onProg.delete('asr'); bar(1); }
 }
 function wav16(f, sr) {
   const b = new DataView(new ArrayBuffer(44 + f.length * 2)), str = (o, s) => [...s].forEach((ch, k) => b.setUint8(o + k, ch.charCodeAt(0)));
@@ -1146,18 +1165,20 @@ const GLX = (() => {
 const TRA = document.createElement('canvas'), TRB = document.createElement('canvas');
 let trCat = 'hot';
 function transSheet(id) {
-  const c = P.items.find(i => i.id === id); let pick = trId(c.trans) || '';
+  const c = P.items.find(i => i.id === id); if (!c) return; const original = c.trans; let changed = false, committed = false, pick = trId(c.trans) || '';
   const cats = ['hot', 'basic', ...MaqtoGLT.CATS], L = MaqtoI18n[lang === 'en' ? 'en' : 'ar'];
   const ids = k => k === 'hot' ? TR_HOT : k === 'basic' ? TR_BASIC.map(x => x[0]) : MaqtoGLT.ids.filter(x => MaqtoGLT.cat[x] === k);
   const card = k => `<button aria-pressed="${k === pick}" data-n="${k}"><span class="sw">${MaqtoGLT.cat[k] ? `<img loading="lazy" src="trstill/${k}.jpg" alt="">` : ico(k ? 'trans' : 'x')}</span>${k ? trName(k) : 'بدون'}</button>`;
   const grid = () => `<div class="opts4">${card('')}${ids(trCat).map(card).join('')}</div>`;
   sheet('انتقال', `<div class="trcats">${cats.map(k => `<button data-c="${k}" aria-pressed="${k === trCat}">${L['trc_' + k] || k}</button>`).join('')}</div><div class="trgrid" id="trG">${grid()}</div><label class="chk"><input type="checkbox" id="trAll">تطبيق على كل الكليبات</label>`, () => {
-    snap(); const all = $('#trAll').checked, v = P.items.filter(i => i.lane === 'v').slice(0, -1);
-    (all ? v : [c]).forEach(i => i.trans = pick || null);
-    toast(!pick ? 'اتشال الانتقال' : `انتقال ${trName(pick)}${all ? ' على الكل' : ''}`); render();
+    const all = $('#trAll').checked, v = P.items.filter(i => i.lane === 'v').slice(0, -1);
+    const targets = all ? v : [c], next = pick || null, differs = targets.some(i => i.trans !== next);
+    if (differs) { c.trans = original; snap(); targets.forEach(i => i.trans = next); }
+    committed = true; toast(!pick ? 'اتشال الانتقال' : `انتقال ${trName(pick)}${all ? ' على الكل' : ''}`); render();
   });
   $('#shB').querySelector('.trcats').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; trCat = b.dataset.c; $('#shB').querySelectorAll('[data-c]').forEach(x => x.setAttribute('aria-pressed', x === b)); $('#trG').innerHTML = grid(); $('#trG').scrollTop = 0; };
-  $('#trG').onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; pick = b.dataset.n; $('#trG').querySelectorAll('[data-n]').forEach(x => x.setAttribute('aria-pressed', x === b)); c.trans = pick || null; t = c.start + dur(c) + TD * .45; draw(); }; // shows the middle of it at once
+  transCancel = () => { if (!committed && changed) { c.trans = original; draw(); } };
+  $('#trG').onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; pick = b.dataset.n; changed = true; $('#trG').querySelectorAll('[data-n]').forEach(x => x.setAttribute('aria-pressed', x === b)); c.trans = pick || null; t = c.start + dur(c) + TD * .45; draw(); }; // shows the middle of it at once
   t = Math.max(0, c.start + dur(c) + TD * .45); sc.scrollLeft = t * pps; draw();
 }
 const STICK = [['star', 'نجمة'], ['heart', 'قلب'], ['badge', 'جديد'], ['arrow', 'سهم'], ['burst', 'عرض'], ['ring', 'دايرة']];
@@ -1237,24 +1258,25 @@ function bgSheet() { // the main video fits inside the frame, the space around i
   $('#shB').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; const v = b.dataset.v; snap(); P.bg = !v ? null : v === 'blur' ? { m: 'blur' } : { m: 'color', c: v }; $('#shB').querySelectorAll('[data-v]').forEach(x => x.setAttribute('aria-pressed', x === b)); render(); };
 }
 function ratioSheet() {
-  const L = [['9/16', '9:16', 'تيك توك · ريلز'], ['1/1', '1:1', 'مربع'], ['4/5', '4:5', 'بوست'], ['16/9', '16:9', 'يوتيوب']];
+  const L = [['9/16', '9:16', 'تيك توك · ريلز'], ['1/1', '1:1', 'مربع'], ['4/5', '4:5', 'بوست'], ['16/9', '16:9', 'يوتيوب']]; capsP = null;
   sheet('المقاس', `<div class="opts4">${L.map(([v, n, s]) => `<button aria-pressed="${P.ar === v}" data-v="${v}"><span class="sw"><span style="aspect-ratio:${v};height:${v === '16/9' ? 34 : 48}%;border:2px solid currentColor;border-radius:4px"></span></span>${n}<small style="color:var(--dim);font-size:10px">${s}</small></button>`).join('')}</div>`);
-  $('#shB').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; P.ar = b.dataset.v; $('#frame').style.setProperty('--ar', P.ar); fitCanvas(); $('#shB').querySelectorAll('[data-v]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
+  $('#shB').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; P.ar = b.dataset.v; saveProjects(); capsP = null; $('#frame').style.setProperty('--ar', P.ar); fitCanvas(); $('#shB').querySelectorAll('[data-v]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
 }
 function cutoutRun() {
   if (!REAL) return needClip(c => {}, 'اتشالت الخلفية من الكليب');
   const c = cur() && isVis(cur().lane) ? cur() : vAt(); if (!c) return toast('ضيف كليب الأول');
+  if (busy.has('cutout')) return toast('لسه شغّال…');
   if (c.cut) { snap(); delete c.cut; MKC.delete(c.id); renderDock(); render(); return toast('رجعت الخلفية'); }
   const m = media(c.mid); if (!m || !m.el || (m.kind !== 'video' && m.kind !== 'photo')) return toast('اختار فيديو أو صورة');
   sheet('إزالة الخلفية', `<div class="list"><button disabled><span class="ic2">${ico('cutout')}</span><span><b id="cuL">بنشيل الخلفية من الكليب</b><span>على موبايلك، من غير نت</span></span></button></div><div class="prog"><i></i></div>`);
   const bar = p => { const b = $('#shB .prog i'); if (b) b.style.width = Math.round(p * 100) + '%'; };
-  cutReal(c, m, bar).catch(e => { closeSheet(); toast('إزالة الخلفية فشلت: ' + (e && e.message || e)); });
+  const proj0 = P, run = sheetRun; busy.add('cutout'); cutReal(c, m, bar, proj0, run).catch(e => { if (run === sheetRun) { closeSheet(); toast('إزالة الخلفية فشلت: ' + (e && e.message || e)); } }).finally(() => { busy.delete('cutout'); onProg.delete('cut_dl'); });
 }
-async function cutReal(c, m, bar) {
+async function cutReal(c, m, bar, proj0, run) {
   const I = window.__TAURI_INTERNALS__, el = m.el; listenProg();
   if (!(await I.invoke('cut_ready'))) { // U2-Net-p, 4.6 MB, once
-    $('#cuL').textContent = T('بننزل موديل إزالة الخلفية (5 ميجا) مرة واحدة'); onProg = q => q.label === 'cut_dl' && bar(q.p);
-    await I.invoke('cut_download'); onProg = null; $('#cuL').textContent = T('بنشيل الخلفية من الكليب'); bar(0);
+    $('#cuL').textContent = T('بننزل موديل إزالة الخلفية (5 ميجا) مرة واحدة'); onProg.set('cut_dl', q => bar(q.p));
+    await I.invoke('cut_download'); onProg.delete('cut_dl'); $('#cuL').textContent = T('بنشيل الخلفية من الكليب'); bar(0);
   }
   // the model takes a 320 square (frames are squashed) and answers a 256 square matte, stretched back over the clip when drawn
   const w = 320, h = 320, A = w * h * 4, fps = 12, t0 = m.kind === 'video' ? (c.off || 0) : 0, MS = 256;
@@ -1279,6 +1301,7 @@ async function cutReal(c, m, bar) {
   } finally { try { inp?.dispose?.(); } catch {} }
   const mk = { id: 'r' + Date.now().toString(36) + realN++, kind: 'mask', h: 0, dur: 0, blob: new Blob([out]), bytes: out };
   LIB.push(mk); if (!(await saveMedia(mk))) toast('مقدرناش نحفظ الملف في المشروع');
+  if (P !== proj0 || !P.items.includes(c)) { resetSheet(run); return; }
   snap(); c.cut = { mid: mk.id, fps, t0, w: MS, h: MS };
   closeSheet(); toast('اتشالت الخلفية من الكليب'); renderDock(); render();
 }
@@ -1290,11 +1313,12 @@ function stabAt(v, want) {
 function stabRun() {
   if (!REAL) return needClip(c => {}, 'الكليب اتثبت');
   const c = cur() && isVis(cur().lane) ? cur() : vAt(); if (!c) return toast('ضيف كليب الأول');
+  if (busy.has('stab')) return toast('لسه شغّال…');
   if (c.stab) { snap(); delete c.stab; renderDock(); render(); return toast('رجع زي ما كان'); }
   const m = media(c.mid); if (!m || m.kind !== 'video') return toast('اختار فيديو');
   sheet('تثبيت الفيديو', `<div class="list"><button disabled><span class="ic2">${ico('stab')}</span><span><b>بنثبت الكليب</b><span>على موبايلك، من غير نت</span></span></button></div><div class="prog"><i></i></div>`);
   const bar = p => { const b = $('#shB .prog i'); if (b) b.style.width = Math.round(p * 100) + '%'; };
-  stabReal(c, m, bar).catch(e => { closeSheet(); toast('التثبيت فشل: ' + (e && e.message || e)); });
+  const proj0 = P, run = sheetRun; busy.add('stab'); stabReal(c, m, bar, proj0, run).catch(e => { if (run === sheetRun) { closeSheet(); toast('التثبيت فشل: ' + (e && e.message || e)); } }).finally(() => busy.delete('stab'));
 }
 // shift between two small grey frames: best sum-of-differences offset within +-R px, refined to sub-pixel by a parabola
 function shiftOf(a, b, w, h, R) {
@@ -1308,7 +1332,7 @@ function shiftOf(a, b, w, h, R) {
   const at = (ox, oy) => E[(oy + R) * (2 * R + 1) + ox + R], par = (l, c, r) => { const d = l - 2 * c + r; return d > 0 ? (l - r) / (2 * d) : 0; };
   return [bx + (Math.abs(bx) < R ? par(at(bx - 1, by), best, at(bx + 1, by)) : 0), by + (Math.abs(by) < R ? par(at(bx, by - 1), best, at(bx, by + 1)) : 0)];
 }
-async function stabReal(c, m, bar) {
+async function stabReal(c, m, bar, proj0, run) {
   // shortcut: shift only (no rotation), over the clip's range as trimmed now; re-run after a big trim
   const sw = m.w || m.el.videoWidth || 1, sh = m.hh || m.el.videoHeight || 1, w = 96, h = Math.max(32, Math.round(w * sh / sw)), R = 8, fps = 24, t0 = c.off || 0;
   const n = Math.max(2, Math.ceil(Math.min(c.base, m.dur - t0) * fps));
@@ -1333,6 +1357,7 @@ async function stabReal(c, m, bar) {
     const ex = Math.max(-.08, Math.min(.08, ax / c2 - tx[i])), ey = Math.max(-.08, Math.min(.08, ay / c2 - ty[i]));
     dx.push(+ex.toFixed(4)); dy.push(+ey.toFixed(4)); mx = Math.max(mx, Math.abs(ex), Math.abs(ey));
   }
+  if (P !== proj0 || !P.items.includes(c)) { resetSheet(run); return; }
   snap(); c.stab = { fps, t0, dx, dy, z: +(1 + 2 * mx).toFixed(3) };
   closeSheet(); toast('الكليب اتثبت'); renderDock(); render();
 }
@@ -1340,18 +1365,19 @@ async function stabReal(c, m, bar) {
 function slowRun() {
   if (!REAL) return needClip(c => { snap(); c.speed = .5; }, 'حركة بطيئة ناعمة 0.5x');
   const c = cur() && isVis(cur().lane) ? cur() : vAt(); if (!c) return toast('ضيف كليب الأول');
+  if (busy.has('slow')) return toast('لسه شغّال…');
   if (c.slowFrom) { snap(); Object.assign(c, c.slowFrom); delete c.slowFrom; renderDock(); render(); return toast('رجع زي ما كان'); }
   const m = media(c.mid); if (!m || m.kind !== 'video') return toast('اختار فيديو');
   sheet('حركة بطيئة ناعمة', `<div class="list">${[[2, '0.5x', 'أبطأ مرتين'], [4, '0.25x', 'أبطأ 4 مرات']].map(([f, l, d]) => `<button data-f="${f}"><span class="ic2">${ico('slow')}</span><span><b>${l}</b><span>${T(d)}</span></span></button>`).join('')}</div><div class="prog"><i></i></div>`);
   const bar = p => { const b = $('#shB .prog i'); if (b) b.style.width = Math.round(p * 100) + '%'; };
-  let busy = false;
   $('#shB').onclick = e => {
-    const b = e.target.closest('[data-f]'); if (!b || busy) return; busy = true;
+    const b = e.target.closest('[data-f]'); if (!b) return;
+    if (busy.has('slow')) return toast('لسه شغّال…');
     $('#shB').querySelectorAll('[data-f]').forEach(x => { x.disabled = true; });
-    slowReal(c, m, +b.dataset.f, bar).catch(e => { closeSheet(); toast('الحركة البطيئة فشلت: ' + (e && e.message || e)); });
+    const proj0 = P, run = sheetRun; busy.add('slow'); slowReal(c, m, +b.dataset.f, bar, proj0, run).catch(e => { if (run === sheetRun) { closeSheet(); toast('الحركة البطيئة فشلت: ' + (e && e.message || e)); } }).finally(() => busy.delete('slow'));
   };
 }
-async function slowReal(c, m, F, bar) {
+async function slowReal(c, m, F, bar, proj0, run) {
   const I = window.__TAURI_INTERNALS__, M = await mbLib(), sw = m.w || m.el.videoWidth || 720, sh = m.hh || m.el.videoHeight || 1280;
   // shortcut: short side capped at 720 (the model's time grows with the pixels), sound dropped; re-run after a big trim
   const k = Math.min(1, 720 / Math.min(sw, sh)), w = Math.round(sw * k / 2) * 2, h = Math.round(sh * k / 2) * 2, A = w * h * 4, t0 = c.off || 0, t1 = Math.min(m.dur, t0 + c.base);
@@ -1383,6 +1409,7 @@ async function slowReal(c, m, F, bar) {
   } finally { try { inp.dispose?.(); } catch {} }
   const nm = await loadFile(new Blob([out.target.buffer], { type: 'video/mp4' })); if (!nm) throw new Error('decode');
   LIB.push(nm); if (!(await saveMedia(nm))) toast('مقدرناش نحفظ الملف في المشروع'); thumbQ = thumbQ.then(() => makeThumbs(nm));
+  if (P !== proj0 || !P.items.includes(c)) { resetSheet(run); return; }
   snap(); c.slowFrom = { mid: c.mid, off: c.off || 0, base: c.base, speed: c.speed, cut: c.cut, stab: c.stab };
   Object.assign(c, { mid: nm.id, off: 0, base: nm.dur, speed: 1 }); delete c.cut; delete c.stab; MKC.delete(c.id); // masks and the steady path belong to the old frames
   closeSheet(); toast('بقى بطيء وناعم'); renderDock(); render();
@@ -1394,18 +1421,18 @@ function stemsRun() {
   const NM = [['كلام', '--voice'], ['موسيقى', '--audio'], ['مؤثرات', '--tx']];
   if (!REAL) { let p = 0; const iv = setInterval(() => { p += .03; bar(p); if (p >= 1) { clearInterval(iv); snap(); src.vol = 0; NM.forEach(([n, c]) => P.items.push({ id: uid++, lane: freeAudioLane(src.start, dur(src)), kind: 'stem', name: n, start: src.start, base: dur(src), speed: 1, vol: 100, c })); closeSheet(); toast('اتفصل لـ 3 مسارات تحت الفيديو'); render(); } }, 40); return; }
   const m = media(src.mid); if (!m || (m.kind !== 'video' && m.kind !== 'audio')) { closeSheet(); return toast('اختار كليب فيه صوت'); }
-  stemsReal(src, m, NM, bar).catch(e => { closeSheet(); toast('الفصل فشل: ' + (e && e.message || e)); });
+  const proj0 = P, run = sheetRun; if (busy.has('stems')) return toast('لسه شغّال…'); busy.add('stems'); stemsReal(src, m, NM, bar, proj0, run).catch(e => { if (run === sheetRun) { closeSheet(); toast('الفصل فشل: ' + (e && e.message || e)); } }).finally(() => { busy.delete('stems'); onProg.delete('stems_dl'); onProg.delete('stems'); });
 }
 // TIGER-DnR on the phone (same model and code as the desktop app): the clip's used part, mono 44.1 kHz, in and out as raw floats
-let onProg = null, progOn = false;
+const onProg = new Map(); let progOn = false;
 function listenProg() {
   if (progOn) return; progOn = true; const I = window.__TAURI_INTERNALS__;
-  I.invoke('plugin:event|listen', { event: 'progress', target: { kind: 'Any' }, handler: I.transformCallback(e => onProg && onProg(e.payload)) });
+  I.invoke('plugin:event|listen', { event: 'progress', target: { kind: 'Any' }, handler: I.transformCallback(e => onProg.get(e.payload.label)?.(e.payload)) });
 }
-async function stemsReal(src, m, NM, bar) {
+async function stemsReal(src, m, NM, bar, proj0, run) {
   const I = window.__TAURI_INTERNALS__; listenProg();
   if (!(await I.invoke('stems_ready'))) {
-    $('#stL').textContent = T('بننزل موديل فصل الأصوات (7 ميجا) مرة واحدة'); onProg = q => q.label === 'stems_dl' && bar(q.p);
+    $('#stL').textContent = T('بننزل موديل فصل الأصوات (7 ميجا) مرة واحدة'); onProg.set('stems_dl', q => bar(q.p));
     await I.invoke('stems_download');
   }
   $('#stL').textContent = T('بنفصل الصوت لـ 3 مسارات'); bar(0);
@@ -1413,15 +1440,16 @@ async function stemsReal(src, m, NM, bar) {
   const SR = 44100, off = src.off || 0, len = Math.min(src.base, buf.duration - off), N = Math.max(1, Math.round(len * SR));
   const oc = new OfflineAudioContext(1, N, SR), n = oc.createBufferSource(); n.buffer = buf; n.connect(oc.destination); n.start(0, off, len);
   const x = (await oc.startRendering()).getChannelData(0);
-  onProg = q => q.label === 'stems' && bar(q.p);
+  onProg.set('stems', q => bar(q.p));
   const out = new Float32Array(await I.invoke('stems_raw', new Uint8Array(x.buffer, x.byteOffset, x.byteLength)));
-  onProg = null; bar(1);
+  onProg.delete('stems_dl'); onProg.delete('stems'); bar(1);
   const made = [];
   for (let k = 0; k < 3; k++) {
     const y = out.subarray(k * N, (k + 1) * N), ab = actx.createBuffer(1, N, SR); ab.copyToChannel(y, 0);
     const a = { id: 'r' + Date.now().toString(36) + realN++, kind: 'audio', h: 0, dur: +(N / SR).toFixed(2), blob: new Blob([wav16(y, SR)], { type: 'audio/wav' }), abuf: ab };
     LIB.push(a); if (!(await saveMedia(a))) toast('مقدرناش نحفظ الملف في المشروع'); made.push(a);
   }
+  if (P !== proj0 || !P.items.includes(src)) { resetSheet(run); return; }
   snap(); src.vol = 0;
   made.forEach((a, k) => P.items.push({ id: uid++, lane: freeAudioLane(src.start, dur(src)), kind: 'stem', mid: a.id, name: NM[k][0], start: src.start, base: len, off: 0, speed: src.speed, vol: 100, c: NM[k][1] }));
   closeSheet(); toast('اتفصل لـ 3 مسارات تحت الفيديو'); render();
@@ -1429,8 +1457,8 @@ async function stemsReal(src, m, NM, bar) {
 
 $('#cMag').onclick = e => { magnet = !magnet; e.currentTarget.classList.toggle('on', magnet); toast(magnet ? 'المغناطيس شغال: المسارات بتقفل الفراغات' : 'المغناطيس مقفول'); };
 $('#cSnap').onclick = e => { snapOn = !snapOn; e.currentTarget.classList.toggle('on', snapOn); toast(snapOn ? 'اللزق شغال: الكليب بيلزق في الأطراف والخط' : 'اللزق مقفول'); };
-$('#cUndo').onclick = () => { if (!hist.length) return; fut.push(JSON.stringify(P.items)); P.items = JSON.parse(hist.pop()); sel = null; renderDock(); render(); updUndo(); toast('تراجع'); };
-$('#cRedo').onclick = () => { if (!fut.length) return; hist.push(JSON.stringify(P.items)); P.items = JSON.parse(fut.pop()); sel = null; renderDock(); render(); updUndo(); toast('إعادة'); };
+$('#cUndo').onclick = () => { if (!hist.length) return; fut.push(JSON.stringify(P.items)); P.items = JSON.parse(hist.pop()); P.rev = (P.rev || 0) + 1; sel = null; renderDock(); render(); updUndo(); toast('تراجع'); };
+$('#cRedo').onclick = () => { if (!fut.length) return; hist.push(JSON.stringify(P.items)); P.items = JSON.parse(fut.pop()); P.rev = (P.rev || 0) + 1; sel = null; renderDock(); render(); updUndo(); toast('إعادة'); };
 
 /* safe zones for social apps */
 const SAFE = [null, ['تيك توك', 8, 17, 24], ['ريلز', 10, 15, 22], ['شورتس', 7, 16, 20]];
@@ -1730,7 +1758,7 @@ function paint(x, W, H) {
     const f = tfOf(o);
     if (o.kind === 'sticker') { const r = W * .11 * f.s, sx = W * (.72 + f.x), sy = H * (.22 + f.y); drawSticker(x, o.st, sx, sy, r); if (rec) BX.push({ id: o.id, x: sx - r, y: sy - r, w: r * 2, h: r * 2 }); continue; }
     const cap = o.kind === 'caption', fs = Math.round(W * (cap ? .07 : .085) * f.s);
-    x.font = `800 ${fs}px Cairo, system-ui`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.direction = 'rtl';
+    x.font = `800 ${fs}px Cairo, system-ui`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.direction = AR_RE.test(T(o.name)) ? 'rtl' : 'ltr';
     const w = x.measureText(T(o.name)).width + W * .1 * f.s, y = H * ((cap ? .7 : .5) + f.y) - (num(o.lane) - 1) * fs * 2;
     x.save(); x.translate(f.x * W, 0); if (rec) BX.push({ id: o.id, x: W / 2 + f.x * W - w / 2, y: y - fs * .85, w, h: fs * 1.7 });
     if (cap) { x.lineWidth = fs * .18; x.strokeStyle = 'rgba(0,0,0,.8)'; x.strokeText(T(o.name), W / 2, y); x.fillStyle = '#fff'; x.fillText(T(o.name), W / 2, y); }
@@ -1821,7 +1849,7 @@ fr.addEventListener('contextmenu', e => e.preventDefault());
 
 /* playback */
 let last = 0, lastPaintKey = '';
-function paintKey() { return `${t}|${sel}|${P && P.items}|${P && P.items.length}|${P && P.filter}|${P && P.bg && JSON.stringify(P.bg)}`; }
+function paintKey() { return `${t}|${sel}|${P && P.rev}|${P && P.filter}|${P && P.bg && JSON.stringify(P.bg)}`; }
 function loop(ts) {
   if (!playing) return;
   t += Math.min(.1, (ts - last) / 1000); last = ts;
@@ -1883,6 +1911,18 @@ function exportCaps() { // { fast: hardware path works, codec: S -> 'avc' | 'hev
   })());
 }
 const xo = { S: +store.get('maqto-xq') || 1080, fps: +store.get('maqto-xf') || 30 };
+let exporting = false, bgExportExpired = false, exportWasBackgrounded = false, exportVisibleWait = null;
+function listenBgExport() {
+  if (!REAL || window.__maqtoBgExportListening) return; window.__maqtoBgExportListening = true;
+  const I = window.__TAURI_INTERNALS__;
+  I.invoke('plugin:event|listen', { event: 'bg-export', target: { kind: 'Any' }, handler: I.transformCallback(e => {
+    if (e.payload?.state === 'expired') bgExportExpired = true;
+  }) }).catch(() => {});
+}
+function bgInvoke(cmd, args) { if (REAL) window.__TAURI_INTERNALS__.invoke(cmd, args).catch(() => {}); }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && exporting) { exportWasBackgrounded = true; if (exportVisibleWait) { exportVisibleWait(); exportVisibleWait = null; } }
+});
 $('#eExport').onclick = async () => {
   if (playing) togglePlay(); closeSheet();
   const cap = await exportCaps(); capsP = null; // ratio can change between exports
@@ -1905,18 +1945,29 @@ $('#eExport').onclick = async () => {
 };
 function startExport(cap) {
   const v = $('#veil'), C = 2 * Math.PI * 66, label = `${QS.find(q => q[0] === xo.S)[2]} · ${xo.fps}fps`;
-  v.innerHTML = `<div class="alert glass" style="max-width:300px"><div class="ring"><svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="66" stroke="rgba(255,255,255,.1)"/><circle id="rg" cx="75" cy="75" r="66" stroke="#5cd3c6" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg><b id="rp">0%</b></div><b>بنصدّر الفيديو</b><p><span>${label}</span> · <span>خلي ماكتو مفتوح لحد ما يخلص</span></p><div class="opts"><button class="no" id="exC">إلغاء</button></div></div>`;
+  v.innerHTML = `<div class="alert glass" style="max-width:300px"><div class="ring"><svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="66" stroke="rgba(255,255,255,.1)"/><circle id="rg" cx="75" cy="75" r="66" stroke="#5cd3c6" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg><b id="rp">0%</b></div><b>بنصدّر الفيديو</b><p><span>${label}</span> · <span>${REAL ? 'تقدر تخرج من التطبيق، هنكمّل التصدير ونبلّغك لما يخلص' : 'خلي ماكتو مفتوح لحد ما يخلص'}</span></p><div class="opts"><button class="no" id="exC">إلغاء</button></div></div>`;
   v.hidden = false; v.onclick = null;
   if (REAL) {
-    let stopped = false; $('#exC').onclick = () => { stopped = true; v.hidden = true; toast('اتلغى التصدير'); };
-    const pr = q => { $('#rp').textContent = Math.round(q * 100) + '%'; $('#rg').style.strokeDashoffset = C * (1 - q); };
+    let stopped = false, retrying = false, lastProgressSent = 0; exporting = true; bgExportExpired = false; exportWasBackgrounded = false; listenBgExport();
+    bgInvoke('bg_export_begin', { title: 'تصدير الفيديو' });
+    $('#exC').onclick = () => { stopped = true; v.hidden = true; toast('اتلغى التصدير'); };
+    const pr = q => { $('#rp').textContent = Math.round(q * 100) + '%'; $('#rg').style.strokeDashoffset = C * (1 - q); const now = performance.now(); if (now - lastProgressSent >= 250) { lastProgressSent = now; bgInvoke('bg_export_progress', { p: q }); } };
     const t0 = performance.now();
-    (cap.fast ? fastExport(xo, cap.codec[xo.S], pr, () => stopped) : realExport(pr, () => stopped, xo.S)).then(async blob => {
+    (async () => {
+      const run = () => cap.fast ? fastExport(xo, cap.codec[xo.S], pr, () => stopped) : realExport(pr, () => stopped, xo.S);
+      let blob;
+      try { blob = await run(); } catch (e) {
+        if (cap.fast && exportWasBackgrounded && !retrying && !stopped) {
+          retrying = true; await new Promise(resolve => { if (!document.hidden) resolve(); else exportVisibleWait = resolve; });
+          toast('بنكمّل التصدير…'); pr(0); blob = await run();
+        } else throw e;
+      }
       console.log('export', label, ((performance.now() - t0) / 1000).toFixed(1) + 's for', total().toFixed(1) + 's');
-      if (!blob) return;
+      if (!blob) { bgInvoke('bg_export_end', { ok: false, message: 'التصدير وقف، افتح ماكتو وجرّب تاني' }); exporting = false; return; }
       lastOut = blob; const ok = await saveToPhotos(blob);
+      bgInvoke('bg_export_end', { ok, message: ok ? 'الفيديو اتحفظ في الصور' : 'التصدير وقف، افتح ماكتو وجرّب تاني' }); exporting = false;
       v.hidden = true; showDone(); if (!ok) toast('متحفظش في الصور، شاركه من هنا');
-    }, e => { playing = false; syncVideos(); v.hidden = true; toast('التصدير فشل: ' + (e && e.message || e)); });
+    })().catch(e => { bgInvoke('bg_export_end', { ok: false, message: 'التصدير وقف، افتح ماكتو وجرّب تاني' }); exporting = false; playing = false; syncVideos(); v.hidden = true; toast(bgExportExpired ? 'iOS وقف التصدير لما خرجت من التطبيق. خليك في ماكتو لحد ما يخلص، أو جرّب تاني.' : 'التصدير فشل: ' + (e && e.message || e)); });
     return;
   }
   let p = 0; const iv = setInterval(() => {
@@ -1926,7 +1977,7 @@ function startExport(cap) {
   $('#exC').onclick = () => { clearInterval(iv); v.hidden = true; toast('اتلغى التصدير'); };
 };
 let actx = null, aRec = null, lastOut = null;
-let RN = null, dnBusy = false;
+let RN = null;
 const ac = () => actx || (actx = new (window.AudioContext || window.webkitAudioContext)(), aRec = actx.createMediaStreamDestination(), actx);
 // speech denoise (RNNoise, same model family as the desktop app), done once per file: 48 kHz mono in the 16-bit range
 async function cleanBuf(m) {
@@ -1952,7 +2003,12 @@ async function audioBuf(m) { // each video's sound, decoded once (WebKit records
   return m.abuf;
 }
 // plays the project once in real time into a 1080p canvas and records it with sound (same drawing as the preview)
+function validateExportMedia() {
+  const ids = new Set(P.items.flatMap(i => [i.mid, i.cut?.mid, i.slowFrom?.mid, i.slowFrom?.cut?.mid]).filter(Boolean));
+  for (const id of ids) { const m = media(id); if (!m || !m.blob || ((m.kind === 'video' || m.kind === 'photo') && !m.el) || (m.kind === 'mask' && !m.bytes)) throw new Error('ملف من ملفات المشروع مفقود أو غير صالح'); }
+}
 async function realExport(prog, stop, S = 1080) {
+  validateExportMedia();
   if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)(); aRec = actx.createMediaStreamDestination(); }
   await actx.resume();
   const [W, H] = dimsOf(S);
@@ -1987,6 +2043,7 @@ async function mixAudio(T, SR = 48000, CH = 2) {
 }
 // decode -> draw -> encode as fast as the phone's chips go: no playback, no waiting on the clock
 async function fastExport({ S, fps }, codec, prog, stop) {
+  validateExportMedia();
   const M = await mbLib(), [W, H] = dimsOf(S), T = total(), N = Math.max(1, Math.round(T * fps)), keep = t;
   // 1) planning pass on a 2x2 canvas: which source frame each clip needs at each output frame (same logic as the preview)
   const need = new Map(); let n = 0;
@@ -2054,7 +2111,9 @@ $('#qa').innerHTML = [['add', 'مشروع جديد', 'new'], ['scissors', 'رج�
 $('#qa').onclick = e => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.k; if (k === 'new') { go('home'); startNew(); } else if (k === 'back') { go('editor'); render(); } else go('projects'); };
 $('#dnBack').onclick = () => { go('editor'); render(); };
 $('#dnDone').onclick = () => go('home');
-$('#eClose').onclick = () => { if (playing) togglePlay(); P.when = 'النهارده'; toast('اتحفظ في مشاريعك'); go('home'); };
+window.addEventListener('pagehide', () => { if (P && !$('#editor').hidden) { saveProjectsNow(); if (!exporting) releaseUnusedVideoMedia(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && P && !$('#editor').hidden) { saveProjectsNow(); if (!exporting) releaseUnusedVideoMedia(); } });
+$('#eClose').onclick = () => { P.when = 'النهارده'; saveProjectsNow(); if (playing) togglePlay(); toast('اتحفظ في مشاريعك'); go('home'); };
 
 /* ---------- first-time coach marks ---------- */
 const COACH = [
@@ -2089,8 +2148,8 @@ const EN = {
   'قص': 'Split', 'نص': 'Text', 'تم': 'Done', 'نبض': 'Pulse', 'عرض': 'Offer', 'حذف': 'Delete', 'سهم': 'Arrow', 'ليل': 'Night', 'صوت': 'Audio', 'شيل': 'Remove', 'قلب': 'Heart', 'صور': 'Photos', 'مسح': 'Wipe', 'مثال': 'Example', 'نجمة': 'Star', 'صورة': 'Photo', 'حيوي': 'Vivid', 'ريلز': 'Reels', 'مربع': 'Square', 'مرآة': 'Mirror', 'بدون': 'None', 'وميض': 'Flash', 'بوست': 'Post', 'كلام': 'Speech', 'جديد': 'New', 'دافي': 'Warm', 'بارد': 'Cool', 'فلتر': 'Filter', 'طبقة': 'Overlay', 'تصدير': 'Export', 'إضافة': 'Add', 'الصوت': 'Volume', 'دوران': 'Spin', 'مشروع': 'Project', 'حركات': 'Animations', 'مختار': 'selected', 'اتحذف': 'Deleted', 'إغلاق': 'Close', 'تراجع': 'Undo', 'اتضاف': 'Added', 'تشغيل': 'Play', 'ماكتو': 'Maqto', 'تثبيت': 'Stabilize', 'تلاشي': 'Fade', 'فلاتر': 'Filters', 'اتطبق': 'Applied', 'تكبير': 'Zoom', 'شورتس': 'Shorts', 'فيديو': 'Video', 'إعادة': 'Redo', 'سينما': 'Cinema', 'دايرة': 'Circle', 'إيقاف': 'Pause', 'إلغاء': 'Cancel', 'الوقت': 'Time', 'هادية': 'Calm', 'تعديل': 'Edit', 'بيانو': 'Piano', 'تكرار': 'Duplicate', 'تنقية': 'Clean up', 'اتعمل': 'Created', 'إضاءة': 'Glow', 'هيفتح': 'Opens', 'واتساب': 'WhatsApp', 'اهتزاز': 'Shake', 'مؤثرات': 'SFX', 'فيسبوك': 'Facebook', 'المقاس': 'Ratio', 'انزلاق': 'Slide', 'المزيد': 'More', 'انتقال': 'Transition', 'ضبابية': 'Blur', 'حماسية': 'Upbeat', 'السرعة': 'Speed', 'يوتيوب': 'YouTube', 'عاطفية': 'Emotional', 'موسيقى': 'Music', 'الخلفية': 'Background', 'موبايلك': 'Your phone', 'استبدال': 'Replace', 'تأثيرات': 'Effects', 'خصم 30%': '30% off', 'تيك توك': 'TikTok', 'ستيكرات': 'Stickers', 'مشاريعي': 'My projects', 'إضافة نص': 'Add text', 'اتقص عند': 'Split at', 'انتقالات': 'Transitions', 'شارك على': 'Share to', 'إنستجرام': 'Instagram', 'فيديوهات': 'Videos', 'على الكل': 'on all', 'بالفيديو': 'with the video', 'النهارده': 'Today', 'إضافة صوت': 'Add audio', 'زووم بطيء': 'Slow zoom', 'حبوب فيلم': 'Film grain', 'من ملفاتك': 'From your files', 'تسجيل صوت': 'Record voice', 'فيلم قديم': 'Old film', 'لايف فوتو': 'Live Photos', 'أهلا بيكم': 'Welcome', 'إذن الصور': 'Photo access', 'فيديو جديد': 'New video', 'اتعدل النص': 'Text updated', 'إيقاع سريع': 'Fast beat', 'اتضاف النص': 'Text added', 'أبيض وأسود': 'Black & white', 'حركة بطيئة': 'Slow-mo', 'تسجيل صوتك': 'Record your voice', 'مشروع جديد': 'New project', 'إضافة كليب': 'Add clip', 'اتعمل نسخة': 'Duplicated', 'عدم السماح': "Don't allow", 'تعديل النص': 'Edit text', 'ملء الشاشة': 'Full screen', 'تعليق صوتي': 'Voiceover', 'حفظ والخروج': 'Save and exit', 'نصوص متحركة': 'Animated text', 'دخول من تحت': 'Slide in', 'دخول بتكبير': 'Zoom in', 'فصل الأصوات': 'Separate sounds', 'إعلان المحل': 'Shop ad', 'خطوات سريعة': 'Quick actions', 'رحلة الساحل': 'Beach trip', 'خروج بتلاشي': 'Fade out', 'اتضاف تأثير': 'Added effect', 'تنقية الصوت': 'Clean audio', 'آخر مشاريعك': 'Recent projects', 'مستوى الصوت': 'Volume', 'أدوات ماكتو': 'Maqto tools', 'كابشن تلقائي': 'Auto captions', 'فلاتر وألوان': 'Filters & color', 'الكليب اتثبت': 'Clip stabilized', 'موسيقى هادية': 'Calm music', 'رجوع للأدوات': 'Back to tools', 'تغيير المقاس': 'Change ratio', 'اتضاف الستيكر': 'Sticker added', 'تثبيت الفيديو': 'Stabilize video', 'دوس في أي حتة': 'Tap anywhere', 'اتلغى التصدير': 'Export canceled', 'في مسار لوحده': 'on its own lane', 'إزالة الخلفية': 'Remove background', 'رجوع للمونتاج': 'Back to editing', 'اكتب النص هنا': 'Type your text', 'المنطقة الآمنة': 'Safe zone', 'بنصدّر الفيديو': 'Exporting video', 'اتشال الانتقال': 'Transition removed', 'ضيف كليب الأول': 'Add a clip first', 'ماكتو للموبايل': 'Maqto mobile', 'تيك توك · ريلز': 'TikTok · Reels', 'معاينة الفيديو': 'Video preview', 'أو صوت من فيديو': 'or audio from a video', 'مفيش مشاريع لسه': 'No projects yet', 'حركة بطيئة ناعمة': 'Smooth slow-mo', 'اتنقل لمسار تاني': 'Moved to another lane', 'اختيار صور معينة': 'Select photos', 'اتحفظ في مشاريعك': 'Saved to your projects', 'النهارده هنوريكم': "Today we'll show you", 'أحسن عروض الموسم': "The season's best deals", 'بعد الكليب الحالي': 'after the current clip', 'اتغير مكان الكليب': 'Clip moved', 'اتحفظ على موبايلك': 'Saved to your phone', 'خروج من ملء الشاشة': 'Exit full screen', 'رجع للمسار الرئيسي': 'Back on the main track', 'الحقوا قبل ما تخلص': 'Hurry before it ends', 'هيتحطوا بالترتيب ده': 'added in this order', 'مونتاجك كله في إيدك': 'Your whole edit in your hand', 'بقى طبقة فوق الفيديو': 'Now an overlay on the video', 'اعمل كابشن من الكلام': 'Make captions from speech', 'تطبيق على كل الكليبات': 'Apply to all clips', 'كابشن على التايم لاين': 'captions on the timeline', 'كلام · موسيقى · مؤثرات': 'Speech · Music · SFX', 'صباعين على التايم لاين': 'Two fingers on the timeline', 'سجّل تعليق على الفيديو': 'Record a voiceover', 'اسحب الأدوات يمين وشمال': 'Swipe the tools sideways', 'بنفصل الصوت لـ 3 مسارات': 'Splitting audio into 3 tracks', 'الضوضاء اتشالت من الصوت': 'Noise removed', 'اتشالت الخلفية من الكليب': 'Background removed', 'السماح بالوصول لكل الصور': 'Allow access to all photos', 'اتضافت كطبقة فوق الفيديو': 'Added as an overlay', 'سمحت لماكتو بصور معينة بس': 'Maqto sees selected photos only', 'دلوقتي ماكتو شايف كل الصور': 'Maqto can now see all photos', 'افتحهم تكبّر، قفّلهم تصغّر': 'Spread to zoom in, pinch to zoom out', 'خلي ماكتو مفتوح لحد ما يخلص': 'Keep Maqto open until it finishes', 'دوس مطوّل على أي كليب واسحبه': 'Press and hold any clip, then drag', 'الخلفية: لون، ضبابية، أو صورة': 'Background: color, blur or image', 'المنطقة الآمنة للسوشيال ميديا': 'Social media safe zone', 'اتفصل لـ 3 مسارات تحت الفيديو': 'Split into 3 tracks under the video', 'حط الخط الأبيض جوه الكليب الأول': 'Put the white line inside the clip first', 'اختار فيديوهات أو صور من موبايلك': 'Pick videos or photos from your phone', 'ماكتو عايز يوصل لصورك وفيديوهاتك': 'Maqto wants to access your photos and videos', 'محتاج كليبين عشان تحط انتقال بينهم': 'You need two clips to add a transition', 'خلي النص والوش بعيد عن المناطق الحمرا': 'Keep text and faces out of the red areas', 'اختار الفيديو الأول وبعدين نطبق الأداة': "Pick a video first, then we'll apply the tool", 'لازم تسمح لماكتو بالصور عشان تختار فيديو': 'Allow photo access to pick a video', 'مشاريعك بتتحفظ هنا على موبايلك أول ما تبدأ': 'Your projects are saved here on your phone', 'بيشتغل على موبايلك من غير نت · عربي وإنجليزي': 'Runs on your phone offline · Arabic and English', 'شوف فين أزرار تيك توك وريلز هتغطي على الفيديو': 'See where TikTok and Reels buttons cover your video', 'دوس على الفيديوهات والصور اللي عايزها بالترتيب': 'Tap the videos and photos you want, in order', 'فيه أدوات جديدة زي الكابشن التلقائي وفصل الأصوات': 'New tools like auto captions and sound separation', 'كابشن تلقائي، فصل أصوات، انتقالات وفلاتر. مجانًا ومفتوح المصدر': 'Auto captions, sound separation, transitions and filters. Free and open source', 'حرّكه في الوقت، أو طلّعه لفوق يبقى طبقة فوق الفيديو في مسار لوحده': 'Move it in time, or lift it up to make an overlay on its own lane', 'عشان تختار اللي هتعمل عليه مونتاج. ماكتو مش بيرفع حاجة، كله بيفضل على موبايلك': 'So you can pick what to edit. Maqto uploads nothing; everything stays on your phone', 'من': 'of', 'حرّك المؤشر': 'Move the playhead', 'المغناطيس': 'Magnet', 'اللزق': 'Snapping', 'علامة': 'Marker', 'شيل اللي قبل': 'Delete left', 'شيل اللي بعد': 'Delete right', 'قص الإطار': 'Crop', 'لف': 'Rotate', 'تجميد': 'Freeze', 'تسجيل صوت': 'Record voice', 'بيسجل… اتضاف تعليق صوتي': 'Recording… voiceover added', 'اتشال اللي قبل الخط': 'Deleted left of the line', 'اتشال اللي بعد الخط': 'Deleted right of the line', 'رجع الإطار كامل': 'Full frame again', 'اتقلب زي المراية': 'Mirrored', 'اتلف': 'Rotated', 'اتجمد الكادر ثانيتين': 'Frame frozen for 2 s', 'اتشالت العلامة': 'Marker removed', 'اتحطت علامة عند': 'Marker at', 'المغناطيس شغال: المسارات بتقفل الفراغات': 'Magnet on: lanes close up gaps', 'المغناطيس مقفول': 'Magnet off', 'اللزق شغال: الكليب بيلزق في الأطراف والخط': 'Snapping on: clips stick to edges and the line', 'اللزق مقفول': 'Snapping off', 'الجودة': 'Quality', 'الفريمات في الثانية': 'Frames per second', 'تصدير سريع بمعالج الموبايل': "Fast export on the phone's chip", 'تصدير عادي: بياخد نفس مدة الفيديو': 'Standard export: takes as long as the video', '4K مش مدعوم على الموبايل ده': '4K is not supported on this phone', 'تمسح المشروع ده؟': 'Delete this project?', 'المشروع هيتمسح ومش هيرجع.': 'The project will be deleted for good.', 'امسح كمان الفيديوهات المحفوظة للمشروع ده': 'Also delete the videos saved for this project', 'بيوفر مساحة على موبايلك. الفيديوهات الأصلية في الصور مش هتتمسح.': 'Frees space on your phone. The originals in Photos stay.', 'امسح': 'Delete', 'اتمسح المشروع': 'Project deleted', 'حذف المشروع': 'Delete project', 'مقدرناش نحفظ الملف في المشروع': "Couldn't save the file to the project", 'متحفظش في الصور، شاركه من هنا': 'Not saved to Photos, share it from here', 'التصدير فشل: ': 'Export failed: ', 'المشاركة مش متاحة هنا، الفيديو في الصور': 'Sharing is not available here, the video is in Photos', 'كابشن بالعربي': 'Arabic captions', 'من كلام الفيديو، على التايم لاين': 'From the speech, on the timeline', 'مالقيناش كلام في الفيديو': 'No speech found in the video', 'اسمح لماكتو بالتعرف على الكلام من الإعدادات': 'Allow Maqto speech recognition in Settings', 'الفيديو مفيهوش صوت': 'The video has no sound', 'تحميل موديل الكلام وقف، اتأكد من النت وجرب تاني': 'The speech model download stopped. Check your internet and try again', 'التعرف على الكلام مش متاح دلوقتي، جرب تاني': 'Speech recognition is not available now, try again', 'الكابشن فشل: ': 'Captions failed: ', 'اختار كليب فيه صوت': 'Pick a clip with sound', 'رجع الصوت الأصلي': 'Original sound back', 'بننضف الصوت…': 'Cleaning the sound…', 'الكليب ده مفيهوش صوت': 'This clip has no sound', 'التنقية فشلت: ': 'Cleanup failed: ', 'كتم': 'Mute', 'إخفاء': 'Hide', 'إظهار': 'Show', 'شغّل الصوت': 'Unmute', 'اتكتم الصوت': 'Muted', 'رجع الصوت': 'Sound on', 'اتخفى من الفيديو': 'Hidden from the video', 'ظهر تاني': 'Visible again', 'الفصل فشل: ': 'Separation failed: ', 'بننزل موديل فصل الأصوات (7 ميجا) مرة واحدة': 'Downloading the separation model (7 MB), once', 'بنفصل الصوت لـ 3 مسارات': 'Splitting the sound into 3 tracks', 'تسجيل صوت': 'Record voice', 'ابدأ التسجيل': 'Start recording', 'وقف التسجيل': 'Stop recording', 'الفيديو هيشتغل وانت بتتكلم': 'The video plays while you talk', 'التسجيل قصير أوي': 'Recording too short', 'اسمح لماكتو بالمايك من الإعدادات': 'Allow Maqto to use the mic in Settings', 'الخلفية': 'Background', 'رجّع الخلفية': 'Restore background', 'رجعت الخلفية': 'Background restored', 'بنشيل الخلفية من الكليب': 'Removing the background', 'على موبايلك، من غير نت': 'On your phone, offline', 'إزالة الخلفية فشلت: ': 'Background removal failed: ', 'بننزل موديل إزالة الخلفية (5 ميجا) مرة واحدة': 'Downloading the background model (5 MB), once', 'اختار فيديو أو صورة': 'Pick a video or photo', 'إلغاء التثبيت': 'Undo stabilize', 'رجع زي ما كان': 'Back to the original', 'اختار فيديو': 'Pick a video', 'بنثبت الكليب': 'Stabilizing the clip', 'التثبيت فشل: ': 'Stabilize failed: ', 'إلغاء البطيء': 'Undo slow-mo', 'أبطأ مرتين': '2x slower', 'أبطأ 4 مرات': '4x slower', 'الحركة البطيئة فشلت: ': 'Slow-mo failed: ', 'بقى بطيء وناعم': 'Now smooth and slow', 'الموبايل ده مش بيدعم ده': 'This phone does not support this', 'ملء الكادر': 'Fill frame', 'أسود': 'Black', 'أبيض': 'White', 'تيل': 'Teal', 'أصفر': 'Yellow', 'أحمر': 'Red', 'كحلي': 'Navy', 'بننزل موديل الكلام (550 ميجا) مرة واحدة، بعدها بيشتغل من غير نت': 'Downloading the speech model (550 MB) once, then it works offline', 'بنسمع الكلام ونكتبه…': 'Listening and writing…', 'اتضاف تأثير ': 'Added effect ', 'دوّر': 'Search', 'أشكال': 'Shapes', 'أيقونات': 'Icons'
 };
 const AR_RE = /[؀-ۿ]/;
-const esc = k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const EN_RE = new RegExp('(?<![\\u0621-\\u064A])(' + Object.keys(EN).sort((a, b) => b.length - a.length).map(esc).join('|') + ')(?![\\u0621-\\u064A])', 'g');
+const escRe = k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const EN_RE = new RegExp('(?<![\\u0621-\\u064A])(' + Object.keys(EN).sort((a, b) => b.length - a.length).map(escRe).join('|') + ')(?![\\u0621-\\u064A])', 'g');
 let lang = store.get('maqto-lang') === 'en' ? 'en' : 'ar';
 const T = str => lang === 'en' && AR_RE.test(str) ? str.replace(EN_RE, m => EN[m]).replace(/،/g, ',') : str;
 function trNode(n) {

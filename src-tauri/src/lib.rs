@@ -983,24 +983,31 @@ async fn model_download(app: AppHandle, model: String) -> R<()> {
         let file = model_path(&app, &model)?;
         std::fs::create_dir_all(file.parent().unwrap()).map_err(err)?;
         let res = ureq::get(&format!("{MODEL_BASE}ggml-{model}.bin")).call().map_err(err)?;
-        let total: f64 = res.header("content-length").and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        let expected: Option<u64> = res.header("content-length").and_then(|s| s.parse().ok());
+        let total = expected.map(|t| t as f64).unwrap_or(0.0);
         let part = file.with_extension("part");
         let mut w = std::fs::File::create(&part).map_err(err)?;
         let mut r = res.into_reader();
         let mut buf = vec![0u8; 1 << 16];
-        let (mut got, mut last) = (0f64, 0f64);
+        let (mut got, mut last) = (0u64, 0f64);
         loop {
             let n = r.read(&mut buf).map_err(err)?;
             if n == 0 { break; }
             w.write_all(&buf[..n]).map_err(err)?;
-            got += n as f64;
-            if total > 0.0 && got / total - last > 0.005 {
-                last = got / total;
+            got += n as u64;
+            if total > 0.0 && got as f64 / total - last > 0.005 {
+                last = got as f64 / total;
                 let _ = app.emit("progress", json!({ "label": "model", "p": last }));
             }
         }
         w.flush().map_err(err)?;
         drop(w);
+        if let Some(t) = expected {
+            if got != t {
+                let _ = std::fs::remove_file(&part);
+                return Err(format!("Download incomplete ({got} of {t} bytes)"));
+            }
+        }
         std::fs::rename(part, file).map_err(err)
     }).await.map_err(err)?
 }
@@ -1221,10 +1228,37 @@ fn app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 /// iOS: the exported video goes into the Photos library (Info.plist has NSPhotoLibraryAddUsageDescription)
+#[cfg(target_os = "ios")]
+objc2::define_class!(
+    #[unsafe(super(objc2::runtime::NSObject))]
+    #[name = "MaqtoSaveDelegate"]
+    struct MaqtoSaveDelegate;
+    impl MaqtoSaveDelegate {
+        // UISaveVideoAtPathToSavedPhotosAlbum callback: Photos is done reading the file here,
+        // so the temp file is deleted now (both on success and on failure).
+        #[unsafe(method(video:didFinishSavingWithError:contextInfo:))]
+        fn _video_did_finish(
+            &self,
+            _video_path: *mut std::ffi::c_void,
+            _error: *mut std::ffi::c_void,
+            context: *mut std::ffi::c_void,
+        ) {
+            if !context.is_null() {
+                unsafe {
+                    let path = Box::from_raw(context as *mut std::path::PathBuf);
+                    let _ = std::fs::remove_file(&*path);
+                }
+            }
+        }
+    }
+);
+
+/// iOS: the exported video goes into the Photos library (Info.plist has NSPhotoLibraryAddUsageDescription)
 #[tauri::command]
 fn save_to_photos(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     #[cfg(target_os = "ios")]
     {
+        use objc2::ClassType as _;
         use objc2_foundation::NSString;
         let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("no video data".into()) };
         let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
@@ -1234,16 +1268,188 @@ fn save_to_photos(request: tauri::ipc::Request<'_>) -> Result<(), String> {
         #[link(name = "UIKit", kind = "framework")]
         extern "C" {
             fn UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(path: &NSString) -> bool;
-            fn UISaveVideoAtPathToSavedPhotosAlbum(path: &NSString, target: *const std::ffi::c_void, sel: *const std::ffi::c_void, ctx: *mut std::ffi::c_void);
+            fn UISaveVideoAtPathToSavedPhotosAlbum(path: &NSString, target: *const std::ffi::c_void, sel: objc2::runtime::Sel, ctx: *mut std::ffi::c_void);
         }
         unsafe {
-            if !UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(&s) { return Err("Photos cannot take this video".into()); }
-            UISaveVideoAtPathToSavedPhotosAlbum(&s, std::ptr::null(), std::ptr::null(), std::ptr::null_mut());
+            if !UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(&s) {
+                let _ = std::fs::remove_file(&path);
+                return Err("Photos cannot take this video".into());
+            }
+            let delegate: objc2::rc::Retained<MaqtoSaveDelegate> =
+                objc2::msg_send![MaqtoSaveDelegate::class(), new];
+            let sel = objc2::sel!(video:didFinishSavingWithError:contextInfo:);
+            let ctx = Box::into_raw(Box::new(path)) as *mut std::ffi::c_void;
+            UISaveVideoAtPathToSavedPhotosAlbum(
+                &s,
+                &*delegate as *const MaqtoSaveDelegate as *const std::ffi::c_void,
+                sel,
+                ctx,
+            );
+            std::mem::forget(delegate);
         }
         Ok(())
     }
     #[cfg(not(target_os = "ios"))]
     { let _ = request; Err("iOS only".into()) }
+}
+
+#[cfg(target_os = "ios")]
+mod bg_export_native {
+    use super::*;
+    use block2::RcBlock;
+    use objc2_ui_kit::UIApplication;
+    use objc2_foundation::NSString;
+    use objc2::{msg_send, runtime::{AnyClass, AnyObject}};
+    use objc2_user_notifications::{UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNNotificationSound, UNUserNotificationCenter};
+    use std::sync::{Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}};
+    use objc2::MainThreadMarker;
+    static TASK_ID: AtomicUsize = AtomicUsize::new(0);
+    const BG_EXPORT_PREFIX: &str = "app.maqto.editor.export.";
+    static BG_ENDED: AtomicBool = AtomicBool::new(false);
+    // BGTask objects are main-thread confined. This wrapper exists only so the
+    // static mutex is Send; all reads/writes below happen inside run_on_main_thread.
+    struct MainThreadTask(objc2::rc::Retained<AnyObject>);
+    unsafe impl Send for MainThreadTask {}
+    static BG_TASK: Mutex<Option<MainThreadTask>> = Mutex::new(None);
+
+    fn emit_expired(app: &AppHandle) {
+        let _ = app.emit("bg-export", json!({"state":"expired"}));
+    }
+
+    unsafe fn complete_task(task: &AnyObject, success: bool) {
+        let _: () = unsafe { msg_send![task, setTaskCompletedWithSuccess: success] };
+    }
+
+    // iOS 26 rejects registering the wildcard itself; each export registers its own
+    // concrete identifier, which the Info.plist wildcard entry permits.
+    unsafe fn register_continued_task(app: AppHandle, id: &str) -> bool {
+        if AnyClass::get(c"BGContinuedProcessingTaskRequest").is_none() { return false; }
+        {
+            let Some(scheduler_class) = AnyClass::get(c"BGTaskScheduler") else { return false; };
+            let scheduler: objc2::rc::Retained<AnyObject> = unsafe { msg_send![scheduler_class, sharedScheduler] };
+            let app_for_handler = app.clone();
+            // RcBlock copies this 'static closure to the heap. The callback only
+            // sends the event and accesses the Send-wrapped slot on the main thread.
+            let launch = RcBlock::new(move |task: *mut AnyObject| {
+                if task.is_null() { eprintln!("BG continued export received a null task"); return; }
+                let retained = unsafe { objc2::rc::Retained::retain(task) };
+                let retained = match retained { Some(t) => t, None => { eprintln!("Could not retain BG continued export task"); return; } };
+                if BG_ENDED.load(Ordering::SeqCst) {
+                    unsafe { complete_task(&retained, false); }
+                    return;
+                }
+                let progress: objc2::rc::Retained<AnyObject> = unsafe { msg_send![&*retained, progress] };
+                let _: () = unsafe { msg_send![&*progress, setTotalUnitCount: 1000_i64] };
+                let expiration_app = app_for_handler.clone();
+                let expiration_task = retained.clone();
+                let expiration = RcBlock::new(move || {
+                    emit_expired(&expiration_app);
+                    unsafe { complete_task(&expiration_task, false); }
+                    if let Ok(mut slot) = BG_TASK.lock() { *slot = None; }
+                });
+                let _: () = unsafe { msg_send![&*retained, setExpirationHandler: &*expiration] };
+                if let Ok(mut slot) = BG_TASK.lock() { *slot = Some(MainThreadTask(retained)); }
+                else { eprintln!("Could not lock BG continued export task slot"); }
+            });
+            let identifier = NSString::from_str(id);
+            let registered: bool = unsafe { msg_send![&*scheduler, registerForTaskWithIdentifier: &*identifier, usingQueue: std::ptr::null::<AnyObject>(), launchHandler: &*launch] };
+            if !registered { eprintln!("BGTaskScheduler registration failed for {id}"); }
+            registered
+        }
+    }
+
+    unsafe fn submit_continued_task(app: AppHandle, title: &str) {
+        let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let id = format!("{BG_EXPORT_PREFIX}{millis}");
+        if !unsafe { register_continued_task(app, &id) } { return; }
+        let (Some(request_class), Some(scheduler_class)) = (AnyClass::get(c"BGContinuedProcessingTaskRequest"), AnyClass::get(c"BGTaskScheduler")) else { return; };
+        let identifier = NSString::from_str(&id);
+        let title = NSString::from_str(title);
+        let subtitle = NSString::from_str("Maqto");
+        let request: objc2::rc::Allocated<AnyObject> = unsafe { msg_send![request_class, alloc] };
+        let request: objc2::rc::Retained<AnyObject> = unsafe { msg_send![request, initWithIdentifier: &*identifier, title: &*title, subtitle: &*subtitle] };
+        let _: () = unsafe { msg_send![&*request, setStrategy: 0_isize] };
+        let scheduler: objc2::rc::Retained<AnyObject> = unsafe { msg_send![scheduler_class, sharedScheduler] };
+        let mut error: *mut AnyObject = std::ptr::null_mut();
+        let submitted: bool = unsafe { msg_send![&*scheduler, submitTaskRequest: &*request, error: &mut error] };
+        if !submitted {
+            let code: isize = if error.is_null() { -1 } else { unsafe { msg_send![error, code] } };
+            eprintln!("BG continued export submit failed, code {code}"); // 1 = unavailable (simulator / unsupported device)
+        }
+        BG_ENDED.store(false, Ordering::SeqCst);
+    }
+
+    pub fn begin(app: AppHandle, title: String) -> R<()> {
+        let handle = app.clone();
+        handle.run_on_main_thread(move || {
+            BG_ENDED.store(false, Ordering::SeqCst);
+            let Some(mtm) = MainThreadMarker::new() else { return; };
+            unsafe {
+                let ui = UIApplication::sharedApplication(mtm);
+                let a = app.clone();
+                let expiration = RcBlock::new(move || {
+                    emit_expired(&a);
+                    let id = TASK_ID.swap(0, Ordering::SeqCst);
+                    if id != 0 { if let Some(m) = MainThreadMarker::new() { UIApplication::sharedApplication(m).endBackgroundTask(id); } }
+                });
+                let name = NSString::from_str("Maqto video export");
+                let id = ui.beginBackgroundTaskWithName_expirationHandler(Some(&name), Some(&expiration));
+                TASK_ID.store(id, Ordering::SeqCst);
+            }
+            // Authorization is requested lazily and does not hold up export startup.
+            let center = UNUserNotificationCenter::currentNotificationCenter();
+            let auth = RcBlock::new(|_, _| {});
+            center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions(5), &auth);
+            unsafe { submit_continued_task(app.clone(), &title); }
+        }).map_err(err)
+    }
+    pub fn progress(p: f64) -> R<()> {
+        let p = p.clamp(0.0, 1.0);
+        if let Ok(slot) = BG_TASK.lock() {
+            if let Some(task) = slot.as_ref() {
+                unsafe {
+                    let progress: objc2::rc::Retained<AnyObject> = msg_send![&*task.0, progress];
+                    let _: () = msg_send![&*progress, setCompletedUnitCount: (p * 1000.0) as i64];
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn end(app: AppHandle, ok: bool, message: String) -> R<()> {
+        app.run_on_main_thread(move || unsafe {
+            let Some(mtm) = MainThreadMarker::new() else { return; };
+            BG_ENDED.store(true, Ordering::SeqCst);
+            if let Ok(mut slot) = BG_TASK.lock() {
+                if let Some(task) = slot.take() { complete_task(&task.0, ok); }
+            }
+            let id = TASK_ID.swap(0, Ordering::SeqCst);
+            if id != 0 { UIApplication::sharedApplication(mtm).endBackgroundTask(id); }
+            if UIApplication::sharedApplication(mtm).applicationState() != objc2_ui_kit::UIApplicationState::Active {
+                let center = UNUserNotificationCenter::currentNotificationCenter();
+                let content = UNMutableNotificationContent::new();
+                content.setTitle(&NSString::from_str(if ok { "ماكتو" } else { "ماكتو" }));
+                content.setBody(&NSString::from_str(&message)); content.setSound(Some(&UNNotificationSound::defaultSound()));
+                let req = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str("maqto-export"), &content, None);
+                let done = RcBlock::new(|_| {}); center.addNotificationRequest_withCompletionHandler(&req, Some(&done));
+            }
+        }).map_err(err)
+    }
+}
+
+#[tauri::command]
+fn bg_export_begin(app: AppHandle, title: String) -> Result<(), String> {
+    #[cfg(target_os = "ios")] { return bg_export_native::begin(app, title); }
+    #[cfg(not(target_os = "ios"))] { let _ = (app, title); Ok(()) }
+}
+#[tauri::command]
+fn bg_export_progress(p: f64) -> Result<(), String> {
+    #[cfg(target_os = "ios")] { return bg_export_native::progress(p); }
+    #[cfg(not(target_os = "ios"))] { let _ = p; Ok(()) }
+}
+#[tauri::command]
+fn bg_export_end(app: AppHandle, ok: bool, message: String) -> Result<(), String> {
+    #[cfg(target_os = "ios")] { return bg_export_native::end(app, ok, message); }
+    #[cfg(not(target_os = "ios"))] { let _ = (app, ok, message); Ok(()) }
 }
 
 // Auto captions on iPhone: Apple's speech recognizer (on the phone when the language supports it), WAV bytes in, words out.
@@ -1395,7 +1601,7 @@ pub fn run() {
             piper::piper_ready, piper::piper_download, piper::piper_remove, piper::piper_cancel, piper::piper_synthesize,
             voice_clean::voice_clean_ready, voice_clean::voice_clean_download, voice_clean::voice_clean_remove, voice_clean::voice_clean_cancel,
             probe, save_project, save_chapters, save_srt, save_png, save_timeline, read_timeline, open_project, recovery_path, work_begin, work_end, write_frame, export_run, loudness_measure, audio_fx, sync_multicam, speech_regions, stabilize::video_stab, stabilize::cancel_video_stab, proxy_render, write_work, read_lut, lut_library, lut_add, lut_remove, sfx_library, sfx_import, overlay_library,
-            cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, speech_to_text, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw
+            cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, bg_export_begin, bg_export_progress, bg_export_end, speech_to_text, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

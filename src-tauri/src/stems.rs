@@ -348,6 +348,8 @@ pub async fn stems_make(app: AppHandle, path: String, start: f64, len: f64) -> R
 #[tauri::command]
 pub async fn stems_raw(app: AppHandle, request: tauri::ipc::Request<'_>) -> R<tauri::ipc::Response> {
     let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("stems: expected raw samples".into()) };
+    if b.len() % 4 != 0 { return Err("stems: bad samples".into()); }
+    if b.len() / 4 > SR * 600 { return Err("stems: input too long (max 10 minutes at 44.1 kHz mono)".into()); }
     let x: Vec<f32> = b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
     if x.is_empty() { return Err("stems: no audio".into()); }
     STOP.store(false, Ordering::Relaxed);
