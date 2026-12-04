@@ -149,6 +149,7 @@ jobs:
 
       # src-tauri/gen is not in git: generate the Xcode project first.
       - run: npx tauri ios init --ci
+      - run: scripts/ios-iphone-only.sh
 
       - name: Build IPA
         env:

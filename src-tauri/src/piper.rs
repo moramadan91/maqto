@@ -45,6 +45,13 @@ fn engine_exe(dir: &Path) -> PathBuf {
     dir.join("bin").join(exe_name(TTS_EXE))
 }
 
+fn engine_dir(app: &AppHandle) -> R<PathBuf> {
+    #[cfg(feature = "mas")]
+    return Ok(app.path().resource_dir().map_err(err)?.join("mas-tools/piper"));
+    #[cfg(not(feature = "mas"))]
+    Ok(root(app)?.join("engine"))
+}
+
 // lib/ stays beside bin/ so the binary's rpath finds the shared libraries.
 fn engine_cmd(dir: &Path) -> Command {
     let mut cmd = command(&engine_exe(dir));
@@ -141,9 +148,8 @@ pub fn piper_cancel(job: String) {
 pub fn piper_ready(app: AppHandle, voice: String) -> R<Option<bool>> {
     voice_url(&voice)?;
     let dir = root(&app)?;
-    Ok(platform_url().map(|_| {
-        has_engine(&dir.join("engine")) && has_voice(&dir.join("voices").join(&voice))
-    }))
+    let engine = engine_dir(&app)?;
+    Ok(platform_url().map(|_| has_engine(&engine) && has_voice(&dir.join("voices").join(&voice))))
 }
 
 fn remove_dir(path: &Path) -> R<()> {
@@ -200,6 +206,9 @@ fn unpack(job: &Job, url: &str, stage: &Path, approximate: u64, missing: &str, p
     let unpacked = stage.join("unpacked");
     fs::create_dir(&unpacked).map_err(err)?;
     download(job, url, &archive, approximate, missing, |p| progress(p * 0.94))?;
+    #[cfg(target_os = "macos")]
+    let mut tar = command(Path::new("/usr/bin/tar"));
+    #[cfg(not(target_os = "macos"))]
     let mut tar = command(Path::new("tar"));
     job.run(tar.arg("-xjf").arg(&archive).arg("-C").arg(&unpacked), Stdio::null(), &stage.join("process.log"))?;
     Ok(unpacked)
@@ -238,12 +247,29 @@ fn prepare_voice(job: &Job, url: &str, dest: &Path, progress: impl Fn(f64)) -> R
 
 #[tauri::command]
 pub async fn piper_download(app: AppHandle, voice: String) -> R<()> {
+    #[cfg(feature = "mas")]
+    {
+        let voice_url = voice_url(&voice)?;
+        let job = Job::start(DOWNLOAD.into())?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            let engine = engine_dir(&app)?;
+            if !has_engine(&engine) { return Err("piper: bundled engine is missing".into()); }
+            let dir = root(&app)?;
+            let dest = dir.join("voices").join(&voice);
+            if has_voice(&dest) { return Ok(()); }
+            fs::create_dir_all(dest.parent().unwrap()).map_err(err)?;
+            prepare_voice(&job, &voice_url, &dest, |p| { let _ = app.emit("progress", json!({ "label": "piper_dl", "p": p })); })
+        }).await.map_err(err)?;
+    }
+    #[cfg(not(feature = "mas"))]
     let voice_url = voice_url(&voice)?;
+    #[cfg(not(feature = "mas"))]
     let job = Job::start(DOWNLOAD.into())?;
+    #[cfg(not(feature = "mas"))]
     tauri::async_runtime::spawn_blocking(move || {
         let url = platform_url().ok_or("piper_engine_unavailable")?;
         let dir = root(&app)?;
-        let engine = dir.join("engine");
+        let engine = engine_dir(&app)?;
         let dest = dir.join("voices").join(&voice);
         let progress = |p| { let _ = app.emit("progress", json!({ "label": "piper_dl", "p": p })); };
         let engine_share = if has_engine(&engine) { 0.0 } else { 0.4 };
@@ -378,8 +404,8 @@ pub async fn piper_synthesize(
     let id = job;
     let job = Job::start(id.clone())?;
     tauri::async_runtime::spawn_blocking(move || {
+        let engine = engine_dir(&app)?;
         let dir = root(&app)?;
-        let engine = dir.join("engine");
         let voices = dir.join("voices").join(&voice);
         if !has_engine(&engine) || !has_voice(&voices) {
             return Err("piper_missing".into());

@@ -8,11 +8,16 @@ edition = "2021"
 name = "maqto_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+default = ["dmg"]
+dmg = ["tauri/macos-private-api", "dep:tauri-plugin-updater", "dep:tauri-plugin-process"]
+mas = ["dep:whisper-rs"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["macos-private-api"] }
+tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
@@ -24,8 +29,14 @@ ort = "2.0.0-rc.15"
 
 # auto-update exists only on desktop
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
+tauri-plugin-updater = { version = "2", optional = true }
+tauri-plugin-process = { version = "2", optional = true }
+
+# security-scoped bookmarks on macOS (sandboxed MAS build only)
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSData", "NSError", "NSArray"] }
+whisper-rs = { version = "0.16", features = ["metal"], optional = true }
 
 # saving exports to Photos on iOS
 [target.'cfg(target_os = "ios")'.dependencies]

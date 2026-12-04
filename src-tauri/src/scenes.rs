@@ -287,7 +287,10 @@ mod tests {
             return;
         }
         let sidecar = sidecar("ffmpeg");
+        #[cfg(not(feature = "mas"))]
         let ffmpeg = if sidecar.is_file() { sidecar } else { PathBuf::from("ffmpeg") };
+        #[cfg(feature = "mas")]
+        let ffmpeg = sidecar;
         let scratch = super::super::upscale::Scratch::new(&std::env::temp_dir()).unwrap();
         let video = scratch.0.join("red-blue.mp4");
         let result = command(&ffmpeg).args(["-v", "error", "-f", "lavfi", "-i", "color=red:s=160x90:r=25:d=2",

@@ -49,11 +49,20 @@ fn installed(dir: &Path) -> bool {
         })
 }
 
+fn tool_root(app: &AppHandle) -> R<PathBuf> {
+    #[cfg(feature = "mas")]
+    return Ok(app.path().resource_dir().map_err(err)?.join("mas-tools/upscale"));
+    #[cfg(not(feature = "mas"))]
+    Ok(root(app)?.join("tool"))
+}
+
 #[tauri::command]
-pub fn upscale_ready(app: AppHandle) -> R<bool> { Ok(installed(&root(&app)?.join("tool"))) }
+pub fn upscale_ready(app: AppHandle) -> R<bool> { Ok(installed(&tool_root(&app)?)) }
 
 #[tauri::command]
 pub fn upscale_remove(app: AppHandle) -> R<()> {
+    #[cfg(feature = "mas")]
+    return Ok(());
     let _transfer = TRANSFER.try_lock().map_err(|_| "Real-ESRGAN installation is busy")?;
     if ACTIVE_JOB.lock().unwrap().is_some() { return Err("Real-ESRGAN is in use".into()); }
     remove_tool(&root(&app)?.join("tool"))
@@ -68,6 +77,9 @@ fn remove_tool(dir: &Path) -> R<()> {
 
 #[tauri::command]
 pub async fn upscale_download(app: AppHandle) -> R<()> {
+    #[cfg(feature = "mas")]
+    return if installed(&tool_root(&app)?) { Ok(()) } else { Err("Real-ESRGAN bundled files are missing".into()) };
+    #[cfg(not(feature = "mas"))]
     tauri::async_runtime::spawn_blocking(move || {
         let _transfer = TRANSFER.try_lock().map_err(|_| "Real-ESRGAN installation is busy")?;
         let root = root(&app)?;
@@ -399,7 +411,7 @@ pub async fn upscale_prepare(app: AppHandle, request: Request, job: String) -> R
             let fps = if request.still { 0. } else {
                 super::probe_one(&request.path)?["fps"].as_f64().unwrap_or(0.)
             };
-            render(&job, &sidecar("ffmpeg"), &root.join("tool"), &scratch.0, &request, fps, &tmp, None, notify(&app, &job))?;
+            render(&job, &sidecar("ffmpeg"), &tool_root(&app)?, &scratch.0, &request, fps, &tmp, None, notify(&app, &job))?;
             job.check()?;
             if request.cache(&root)? != out { return Err("The source changed while upscaling".into()); }
             fs::create_dir_all(out.parent().unwrap()).map_err(err)?;
@@ -427,7 +439,7 @@ pub async fn upscale_export(app: AppHandle, path: String, out: String, size: [u3
         let height = media["h"].as_u64().filter(|n| *n > 0).ok_or("Missing export height")?;
         let factor = (size[0] as u64).div_ceil(width).max((size[1] as u64).div_ceil(height)).clamp(2, 4) as u32;
         let req = Request { path, start: 0., len, still: false, scale: factor, model: Model::Animation, tone_map: None };
-        render(&job, &sidecar("ffmpeg"), &root.join("tool"), &work.0, &req, media["fps"].as_f64().unwrap_or(0.),
+        render(&job, &sidecar("ffmpeg"), &tool_root(&app)?, &work.0, &req, media["fps"].as_f64().unwrap_or(0.),
             &tmp, Some(Export { size, encoder: &encoder }), notify(&app, &job))?;
         job.check()?;
         fs::rename(tmp, out).map_err(err)

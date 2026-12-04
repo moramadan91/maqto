@@ -5035,6 +5035,7 @@ async function saveChapters() {
   const { text } = chapters();
   try {
     const path = await TA.dialog.save({ defaultPath: tr('chapterFilename') + '.txt', filters: [{ name: 'TXT', extensions: ['txt'] }] });
+    grantAccess(path);
     if (!path) return;
     await inv('save_chapters', { path: /\.txt$/i.test(path) ? path : path + '.txt', text });
     toast(tr('chaptersSaved'));
@@ -5569,6 +5570,7 @@ function inspector() {
   bind('#whlReset', () => { snapshot(); if (it.color) { delete it.color.wheels; delete it.color.wheelMix; } refresh(); });
   bind('#lutImport', async () => {
     const f = await TA.dialog.open({ filters: [{ name: 'LUT (.cube)', extensions: ['cube', 'CUBE'] }] });
+    grantAccess(f);
     if (!f) return;
     let p;
     try { p = await inv('lut_add', { path: f }); } catch (e) { return toast(tr('lutFail') + ': ' + cleanErr(e)); }
@@ -5814,6 +5816,7 @@ function colorMatchPick(it) {
       let rd;
       if (b.dataset.still != null) {
         const f = await TA.dialog.open({ filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+        grantAccess(f);
         if (!f) return;
         const im = new Image(); im.crossOrigin = 'anonymous';
         await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = urlOf({ path: f }); });
@@ -7421,6 +7424,7 @@ $('#sfxQ').addEventListener('input', renderSfx);
 $('#sfxCat').addEventListener('change', renderSfx);
 $('#sfxImport').addEventListener('click', async () => {
   const d = await TA.dialog.open({ directory: true });
+  grantAccess(d);
   if (!d) return;
   try { const n = await inv('sfx_import', { dir: d }); toast(tr('sfxImported', { n })); loadSfx(true); } catch (e) { toast(tr('error') + ': ' + cleanErr(e)); }
 });
@@ -7606,6 +7610,7 @@ function addToBin(res) {
 }
 async function importMedia() {
   const r = await TA.dialog.open({ multiple: true, filters: [{ name: 'Media', extensions: MEDIA_EXT }] });
+  grantAccess(r);
   if (!r) return;
   addToBin(await inv('probe', { paths: Array.isArray(r) ? r : [r] }));
 }
@@ -8411,6 +8416,8 @@ async function updateDialog() {
   }
 }
 $('#bUpd').onclick = updateDialog;
+// the App Store build updates through the store and can't run the external assistant
+inv('build_flavor').then(f => { if (f === 'mas') for (const b of ['#bUpd', '#bAsst']) $(b).style.display = 'none'; }).catch(() => {});
 /* ---------- What's new ---------- */
 const whatsNewDialog = $('#whatsNew');
 const whatsNewEntries = cur => MaqtoWhatsNew.WHATS_NEW
@@ -9102,6 +9109,7 @@ async function exportDialog() {
   updatePresets('');
   $('#xPick').onclick = async () => {
     const input = $('#xDir'), folder = await TA.dialog.open({ directory: true, defaultPath: input.value || undefined });
+    grantAccess(folder);
     if (folder) input.value = folder;
   };
   let loudnessPrep;
@@ -9192,6 +9200,7 @@ async function exportFramePng() {
   try {
     const name = (P.name || (projectPath && projectPath.split(/[\\/]/).pop().replace(/\.(maqto|kadr)$/, '')) || 'maqto-frame').replace(/[\\/]/g, '-');
     const dest = await TA.dialog.save({ defaultPath: `${name}_${String(Math.round(t * P.fps)).padStart(5, '0')}.png`, filters: [{ name: 'PNG', extensions: ['png'] }] });
+    grantAccess(dest);
     if (!dest) return;
     const blob = await new Promise(r => view.toBlob(r, 'image/png')); // the preview canvas is the frame the export matches
     await inv('save_png', { path: /\.png$/i.test(dest) ? dest : dest + '.png', bytes: Array.from(new Uint8Array(await blob.arrayBuffer())) });
@@ -9555,6 +9564,7 @@ function openCaptionTranslation(candidates = captionTranslationTargets()) {
         const text = S.captionsToSrt(clips.map((it, i) => ({ start: it.start, dur: it.dur, text: translated[i] })));
         const name = (P.name || 'Maqto').replace(/[\\/]/g, '-');
         const dest = await TA.dialog.save({ defaultPath: `${name}.${direction.slice(-2)}.srt`, filters: [{ name: 'SubRip', extensions: ['srt'] }] });
+        grantAccess(dest);
         if (!dest || job.cancelled) return;
         await inv('save_srt', { path: /\.srt$/i.test(dest) ? dest : dest + '.srt', text });
         toast(tr('exported'));
@@ -10144,6 +10154,7 @@ function syncSettings() {
 async function save(as) {
   let f = as ? null : projectPath;
   if (!f) f = await TA.dialog.save({ defaultPath: (P.name || (LANG === 'ar' ? 'مشروع' : 'project')) + '.maqto', filters: [{ name: 'Maqto', extensions: ['maqto'] }] });
+  grantAccess(f);
   if (!f) return;
   if (!/\.(maqto|kadr)$/.test(f)) f += '.maqto';
   try { await inv('save_project', { path: f, json: JSON.stringify(P) }); } catch (e) { return toast(tr('error') + ': ' + cleanErr(e)); }
@@ -10242,6 +10253,7 @@ async function restoreRecovery() {
 async function open() {
   if (dirty && !(await TA.dialog.ask(tr('unsaved'), { kind: 'warning' }))) return;
   const f = await TA.dialog.open({ filters: [{ name: 'Maqto', extensions: ['maqto', 'kadr'] }] });
+  grantAccess(f);
   if (f) openPath(f, true);
 }
 async function openPath(f, asked) {
@@ -10308,10 +10320,12 @@ function relinkDialog() {
   $('#rlClose').onclick = hideModal;
   box.querySelectorAll('[data-locate]').forEach(b => b.onclick = async () => {
     const f = await TA.dialog.open({ multiple: false });
+    grantAccess(f);
     if (f) done(await applyRelink([{ id: b.dataset.locate, path: f }]));
   });
   $('#rlSearch').onclick = async () => {
     const root = await TA.dialog.open({ directory: true });
+    grantAccess(root);
     if (!root) return;
     const found = await inv('relink_search', { root, names: [...new Set(list.map(m => S.baseName(m.path)))] }).catch(() => []);
     done(await applyRelink(S.relinkMatches(list, found)));
@@ -10337,6 +10351,7 @@ function collectProject() {
     hideModal();
     try {
       const dest = await TA.dialog.open({ directory: true });
+      grantAccess(dest);
       if (dest) await runCollect(dest, opt);
     } catch (err) { hideModal(); toast(tr('error') + ': ' + cleanErr(err)); }
   };
@@ -10406,6 +10421,7 @@ function exportTimelineDialog() {
       const name = (P.name || (projectPath && projectPath.split(/[\\/]/).pop().replace(/\.(maqto|kadr)$/i, '')) || 'Maqto').replace(/[\\/]/g, '-');
       const path = await TA.dialog.save({ defaultPath: name + '.' + format,
         filters: [{ name: interchange.formats[format], extensions: [format] }] });
+      grantAccess(path);
       if (!path) return;
       const { warnings } = await writeTimeline(format, path);
       await timelineReport('timelineExported', warnings, 'timelineExportClean');
@@ -10415,6 +10431,7 @@ function exportTimelineDialog() {
 async function importTimelineDialog() {
   try {
     const path = await TA.dialog.open({ filters: [{ name: 'FCPXML / OpenTimelineIO', extensions: ['fcpxml', 'otio'] }] });
+    grantAccess(path);
     if (!path) return;
     const text = await inv('read_timeline', { path });
     const { project, warnings } = path.toLowerCase().endsWith('.otio')
@@ -10880,6 +10897,7 @@ async function openPending() {
   pendingOpen = false;
   const f = await inv('take_open_file').catch(() => null);
   if (f) {
+    grantAccess(f);
     cancelProTrim?.();
     if (keysDialog.open) keysDialog.close();
     hideModal(); openPath(f);
@@ -11420,6 +11438,7 @@ async function shortsFolder() {
   const saved = pref('hlDir', '');
   if (saved) return saved;
   const dir = await TA.dialog.open({ directory: true });
+  grantAccess(dir);
   if (dir) setPref('hlDir', dir);
   return dir || null;
 }
@@ -11951,6 +11970,17 @@ async function mcpCall(method, p) {
 }
 /* ---------- assistant: the user's own Claude Code drives the editor through the MCP tools above ---------- */
 const asst = { session: '', job: null, el: null, failed: false };
+const appBuildFlavor = inv('build_flavor').catch(() => 'dmg');
+// MAS sandbox: remember user-picked files so they keep working after a relaunch. No-op on dmg.
+function grantAccess(paths) {
+  if (paths == null) return Promise.resolve();
+  const list = (Array.isArray(paths) ? paths : [paths]).filter(p => typeof p === 'string' && p);
+  if (!list.length) return Promise.resolve();
+  return appBuildFlavor.then(flavor => {
+    if (flavor !== 'mas') return;
+    return inv('bookmark_add', { paths: list }).catch(() => {});
+  }).catch(() => {});
+}
 const LOGIN_RE = /Not logged in|Please run \/login|Failed to authenticate|OAuth session expired/i;
 function asstPanel() {
   if (asst.el) return asst.el;
@@ -11958,6 +11988,11 @@ function asstPanel() {
   el.innerHTML = `<header><b>${icon('sparkles')}${tr('asst')}</b><span class="flex"></span><button class="ib" id="asNew" title="${tr('asstNew')}">${icon('plus')}</button><button class="ib" id="asClose">${icon('x')}</button></header>
     <div id="asLog"><p class="hint">${tr('asstHello')}</p></div>
     <form id="asForm"><textarea id="asIn" rows="2" dir="auto" placeholder="${tr('asstPh')}"></textarea><button class="primary" id="asGo">${icon('arrow-up')}</button></form>`;
+  appBuildFlavor.then(flavor => {
+    if (flavor !== 'mas') return;
+    $('#asGo').disabled = true; $('#asIn').disabled = true;
+    $('#asLog').innerHTML = `<p class="hint">${esc(tr('masAssistantUnavailable'))}</p>`;
+  });
   paintIcons(el);
   $('#asClose').onclick = () => (el.hidden = true);
   $('#asNew').onclick = () => { if (asst.job) return; asst.session = ''; $('#asLog').innerHTML = `<p class="hint">${tr('asstHello')}</p>`; };
@@ -11968,6 +12003,7 @@ function asstPanel() {
 const asstMsg = (cls, html) => { const log = $('#asLog'), d = log.appendChild(Object.assign(document.createElement('div'), { className: 'am ' + cls })); d.innerHTML = html; log.scrollTop = log.scrollHeight; return d; };
 const asstBusy = on => { const b = $('#asGo'); b.innerHTML = icon(on ? 'square' : 'arrow-up'); paintIcons(b); asst.el.classList.toggle('busy', on); };
 async function asstSend() {
+  if (await appBuildFlavor === 'mas') return asstMsg('err', tr('masAssistantUnavailable'));
   const q = $('#asIn').value.trim();
   if (!q || asst.job) return;
   if (!(await inv('assistant_ready'))) return asstMsg('err', tr('asstMissing'));

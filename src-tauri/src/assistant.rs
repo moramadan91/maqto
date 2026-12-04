@@ -12,6 +12,7 @@ use tauri::{AppHandle, Emitter, Manager};
 static RUNNING: Mutex<Option<HashMap<String, Child>>> = Mutex::new(None);
 
 /// Apps started from the Dock/Explorer don't get the shell PATH, so look where the installers put it.
+#[cfg(not(feature = "mas"))]
 fn find_claude() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default());
     let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
@@ -27,6 +28,9 @@ fn find_claude() -> Option<PathBuf> {
 
 #[tauri::command]
 pub fn assistant_ready() -> bool {
+    #[cfg(feature = "mas")]
+    return false;
+    #[cfg(not(feature = "mas"))]
     find_claude().is_some()
 }
 
@@ -36,6 +40,13 @@ and check visual work with preview. Do what the user asks with those tools, then
 in the user's language (Egyptian Arabic if they write Arabic). You cannot read or change files on the computer.";
 
 /// One turn. `session` continues an earlier conversation. Events go out as "assistant-ev" {job, ev}.
+#[tauri::command]
+#[cfg(feature = "mas")]
+pub async fn assistant_ask(_app: AppHandle, _prompt: String, _session: Option<String>, _job: String) -> R<()> {
+    Err("mas_unavailable".into())
+}
+
+#[cfg(not(feature = "mas"))]
 #[tauri::command]
 pub async fn assistant_ask(app: AppHandle, prompt: String, session: Option<String>, job: String) -> R<()> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -68,5 +79,8 @@ pub async fn assistant_ask(app: AppHandle, prompt: String, session: Option<Strin
 
 #[tauri::command]
 pub fn assistant_stop(job: String) {
+    #[cfg(feature = "mas")]
+    let _ = job;
+    #[cfg(not(feature = "mas"))]
     if let Some(mut c) = RUNNING.lock().unwrap().as_mut().and_then(|m| m.remove(&job)) { let _ = c.kill(); let _ = c.wait(); }
 }

@@ -268,7 +268,7 @@ window.MaqtoI18n = {
     hlCreate: 'اعمل الشورتس ({n})', hlQueue: 'ضيف التصدير لقائمة التصدير (تيك توك)', hlPick: 'علّم مقطع واحد على الأقل.',
     hlChanged: 'المشروع اتغير أثناء التحضير', hlMaking: 'بيجهّز {i}/{n}: {name}', hlClose: 'اقفل',
     hlDone: '{n} شورتس اتحفظت كمشاريع منفصلة 9:16 جنب المشروع (مشروعك الأصلي ما اتغيرش)', hlQueued: 'اتضافوا لقائمة التصدير', hlQueueOne: 'ضيف للتصدير',
-    image: 'صورة',
+    image: 'صورة', masAssistantUnavailable: 'المساعد المدمج موجود في نسخة ماكتو اللي بتتحمّل من maqtoapp.com، وتقدر تستخدم ماكتو من Claude عن طريق MCP.',
   },
   en: {
     textFamilyLabel: 'Preset families', textFamily_mine: 'My styles', textFamily_all: 'All', textFamily_clean: 'Clean', textFamily_outline: 'Outlines', textFamily_shadow: 'Shadows', textFamily_glow: 'Glow',
@@ -538,6 +538,6 @@ window.MaqtoI18n = {
     hlCreate: 'Create shorts ({n})', hlQueue: 'Queue exports (TikTok preset)', hlPick: 'Tick at least one highlight.',
     hlChanged: 'The project changed while preparing', hlMaking: 'Preparing {i}/{n}: {name}', hlClose: 'Close',
     hlDone: '{n} shorts saved as separate 9:16 projects next to this one (your edit is unchanged)', hlQueued: 'Added to the render queue', hlQueueOne: 'Queue export',
-    image: 'Image',
+    image: 'Image', masAssistantUnavailable: 'The built-in assistant is available in the Maqto download from maqtoapp.com. You can still use Maqto from Claude through MCP.',
   },
 };

@@ -11,3 +11,6 @@ Kadr_*.dmg
 
 # local AI model fixtures for dev tests
 .models/
+
+# downloaded MAS bundle executables
+src-tauri/mas-tools/

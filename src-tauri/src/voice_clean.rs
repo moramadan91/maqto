@@ -29,8 +29,13 @@ fn asset(os: &str, arch: &str) -> Option<String> {
 }
 
 fn tool(app: &AppHandle) -> R<Option<PathBuf>> {
+    #[cfg(feature = "mas")]
+    return Ok(Some(app.path().resource_dir().map_err(err)?.join("mas-tools/voice-clean/deep-filter-0.5.6-aarch64-apple-darwin")));
+    #[cfg(not(feature = "mas"))]
     let asset = asset(std::env::consts::OS, std::env::consts::ARCH);
+    #[cfg(not(feature = "mas"))]
     let data = app.path().app_data_dir().map_err(err)?;
+    #[cfg(not(feature = "mas"))]
     Ok(asset.map(|name| data.join("deepfilter").join(name)))
 }
 
@@ -41,6 +46,8 @@ pub fn voice_clean_ready(app: AppHandle) -> R<Option<bool>> {
 
 #[tauri::command]
 pub fn voice_clean_remove(app: AppHandle) -> R<()> {
+    #[cfg(feature = "mas")]
+    return Ok(());
     let jobs = JOBS.lock().unwrap();
     if jobs.contains_key(DOWNLOAD) { return Err("DeepFilterNet is downloading".into()); }
     if let Some(path) = tool(&app)? {
@@ -105,7 +112,11 @@ pub fn voice_clean_cancel(job: String) {
 
 #[tauri::command]
 pub async fn voice_clean_download(app: AppHandle) -> R<()> {
+    #[cfg(feature = "mas")]
+    return if tool(&app)?.is_some_and(|p| p.is_file()) { Ok(()) } else { Err("voice_clean: bundled tool is missing".into()) };
+    #[cfg(not(feature = "mas"))]
     let job = Job::start(DOWNLOAD.into())?;
+    #[cfg(not(feature = "mas"))]
     tauri::async_runtime::spawn_blocking(move || {
         let target = tool(&app)?.ok_or("DeepFilterNet is unavailable on this platform")?;
         if target.is_file() { return Ok(()); }

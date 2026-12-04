@@ -18,6 +18,9 @@ fn root(app: &AppHandle) -> R<PathBuf> {
     Ok(app.path().app_data_dir().map_err(err)?.join("rife"))
 }
 fn tool(app: &AppHandle) -> R<PathBuf> {
+    #[cfg(feature = "mas")]
+    return Ok(app.path().resource_dir().map_err(err)?.join("mas-tools/rife/rife-ncnn-vulkan"));
+    #[cfg(not(feature = "mas"))]
     Ok(root(app)?.join("tool").join(if cfg!(windows) { "rife-ncnn-vulkan.exe" } else { "rife-ncnn-vulkan" }))
 }
 
@@ -29,6 +32,9 @@ pub fn rife_ready(app: AppHandle) -> R<bool> {
 
 #[tauri::command]
 pub fn rife_remove(app: AppHandle) -> R<()> {
+    #[cfg(feature = "mas")]
+    return Ok(());
+    #[cfg(not(feature = "mas"))]
     match std::fs::remove_dir_all(root(&app)?.join("tool")) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         result => result.map_err(err),
@@ -37,6 +43,9 @@ pub fn rife_remove(app: AppHandle) -> R<()> {
 
 #[tauri::command]
 pub async fn rife_download(app: AppHandle) -> R<()> {
+    #[cfg(feature = "mas")]
+    return if tool(&app)?.is_file() { Ok(()) } else { Err("rife: bundled tool is missing".into()) };
+    #[cfg(not(feature = "mas"))]
     tauri::async_runtime::spawn_blocking(move || {
         let dir = tool(&app)?.parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&dir).map_err(err)?;

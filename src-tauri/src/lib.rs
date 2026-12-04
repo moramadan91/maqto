@@ -17,6 +17,7 @@ mod media_server;
 mod reframe;
 mod multicam_sync;
 mod record;
+mod bookmarks;
 
 pub fn mcp_stdio() { mcp::serve_stdio() }
 
@@ -38,6 +39,8 @@ const IMAGE_EXT: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
 struct AppState {
     job: Arc<Mutex<Option<Child>>>,
     job_lock: Mutex<()>,
+    #[cfg(all(target_os = "macos", feature = "mas"))]
+    whisper_cancel: Arc<std::sync::atomic::AtomicBool>,
     media_proxy: Mutex<Option<MediaProxyJob>>,
     multicam_sync: Mutex<()>,
     dirs: Mutex<HashMap<u32, PathBuf>>,
@@ -57,6 +60,11 @@ fn exe_name(name: &str) -> String {
 fn sidecar(name: &str) -> PathBuf {
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
     dir.join(exe_name(name))
+}
+
+#[tauri::command]
+fn build_flavor() -> &'static str {
+    if cfg!(feature = "mas") { "mas" } else { "dmg" }
 }
 
 fn command(bin: &Path) -> Command {
@@ -139,6 +147,8 @@ fn run_job(state: &AppState, bin: &Path, args: &[String], on_line: impl Fn(&str)
 #[tauri::command]
 fn cancel(state: State<AppState>) {
     stems::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(all(target_os = "macos", feature = "mas"))]
+    state.whisper_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
     if let Some(mut c) = state.job.lock().unwrap().take() {
         let _ = c.kill();
         let _ = c.wait();
@@ -1118,13 +1128,20 @@ async fn font_fetch(app: AppHandle, family: String) -> R<Vec<String>> {
 fn find_whisper() -> Option<PathBuf> {
     // shortcut: falls back to a system whisper.cpp (brew install whisper-cpp); bundle whisper-cli as a sidecar before wide release.
     let bundled = sidecar("whisper-cli");
+    #[cfg(feature = "mas")]
+    return bundled.exists().then_some(bundled);
+    #[cfg(not(feature = "mas"))]
     if bundled.exists() { return Some(bundled); }
+    #[cfg(not(feature = "mas"))]
     let mut dirs: Vec<PathBuf> = vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
+    #[cfg(not(feature = "mas"))]
     if let Some(p) = std::env::var_os("PATH") { dirs.extend(std::env::split_paths(&p)); }
+    #[cfg(not(feature = "mas"))]
     dirs.into_iter().map(|d| d.join(exe_name("whisper-cli"))).find(|p| p.exists())
 }
 
 #[tauri::command]
+#[cfg(not(all(target_os = "macos", feature = "mas")))]
 async fn transcribe(app: AppHandle, id: u32, audio_args: Vec<String>, lang: String, model: String) -> R<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
@@ -1150,6 +1167,73 @@ async fn transcribe(app: AppHandle, id: u32, audio_args: Vec<String>, lang: Stri
                 }
             })?;
             std::fs::read_to_string(base.with_extension("json")).map_err(err)
+        })();
+        if let Some(d) = state.dirs.lock().unwrap().remove(&id) { let _ = std::fs::remove_dir_all(d); }
+        r
+    }).await.map_err(err)?
+}
+
+#[tauri::command]
+#[cfg(all(target_os = "macos", feature = "mas"))]
+async fn transcribe(app: AppHandle, id: u32, audio_args: Vec<String>, lang: String, model: String) -> R<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use whisper_rs::*;
+        use std::sync::atomic::Ordering;
+        let state = app.state::<AppState>();
+        state.whisper_cancel.store(false, Ordering::Relaxed);
+        let dir = work_dir(&state, id)?;
+        let _ = app.emit("progress", json!({ "label": "audio", "p": 0 }));
+        let r = (|| {
+            run_job(&state, &sidecar("ffmpeg"), &audio_args, |_| {})?;
+            if state.whisper_cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
+            // Decode the produced WAV into the exact input format whisper-rs expects.
+            let pcm_path = dir.join("mix-f32le.pcm");
+            let convert: Vec<String> = ["-y", "-hide_banner", "-loglevel", "error", "-i"]
+                .iter().map(|s| s.to_string()).chain([
+                    dir.join("mix.wav").to_string_lossy().into_owned(), "-f".into(), "f32le".into(),
+                    "-acodec".into(), "pcm_f32le".into(), "-ar".into(), "16000".into(), "-ac".into(), "1".into(),
+                    pcm_path.to_string_lossy().into_owned()
+                ]).collect();
+            run_job(&state, &sidecar("ffmpeg"), &convert, |_| {})?;
+            let bytes = std::fs::read(&pcm_path).map_err(err)?;
+            let pcm: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            let mut cp = WhisperContextParameters::default();
+            // DTW timing is incompatible with flash attention; keep the CLI's -nfa behavior.
+            cp.flash_attn(false);
+            cp.dtw_parameters(DtwParameters { mode: DtwMode::ModelPreset {
+                model_preset: if model.starts_with("large-v3-turbo") { DtwModelPreset::LargeV3Turbo }
+                    else if model.starts_with("large-v3") { DtwModelPreset::LargeV3 } else { DtwModelPreset::Small }
+            }, ..Default::default() });
+            let ctx = WhisperContext::new_with_params(model_path(&app, &model)?, cp).map_err(err)?;
+            let mut st = ctx.create_state().map_err(err)?;
+            let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+            p.set_language(Some(&lang));
+            p.set_max_len(1);
+            p.set_split_on_word(true);
+            p.set_token_timestamps(true);
+            p.set_print_progress(false);
+            p.set_print_realtime(false);
+            p.set_print_special(false);
+            p.set_print_timestamps(false);
+            p.set_n_threads(std::thread::available_parallelism().map(|n| n.get().clamp(2, 8)).unwrap_or(4) as i32);
+            let app_progress = app.clone();
+            p.set_progress_callback_safe(move |q| { let _ = app_progress.emit("progress", json!({ "label": "asr", "p": q as f64 / 100.0 })); });
+            // no abort callback: whisper-rs 0.16's set_abort_callback_safe casts its boxed closure to the wrong type
+            // and reads garbage, so whisper aborts at once (error -6). Cancel is checked after the run instead.
+            st.full(p, &pcm).map_err(err)?;
+            if state.whisper_cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
+            let mut segs = Vec::new();
+            for i in 0..st.full_n_segments() {
+                let Some(s) = st.get_segment(i) else { continue };
+                let tokens: Vec<Value> = (0..s.n_tokens()).filter_map(|j| s.get_token(j))
+                    .map(|t| {
+                        let d = t.token_data();
+                        json!({ "text": t.to_str_lossy().map(|x| x.into_owned()).unwrap_or_default(), "t_dtw": d.t_dtw, "t0": d.t0, "t1": d.t1 })
+                    }).collect();
+                segs.push(json!({ "text": s.to_str_lossy().map(|x| x.into_owned()).unwrap_or_default(),
+                    "offsets": { "from": s.start_timestamp() * 10, "to": s.end_timestamp() * 10 }, "tokens": tokens }));
+            }
+            Ok(json!({ "transcription": segs }).to_string())
         })();
         if let Some(d) = state.dirs.lock().unwrap().remove(&id) { let _ = std::fs::remove_dir_all(d); }
         r
@@ -1570,10 +1654,14 @@ fn whisper_run(app: &AppHandle, pcm: &[f32], lang: &str) -> R<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(feature = "mas")]
+    let context = tauri::generate_context!("tauri.mas.conf.json");
+    #[cfg(not(feature = "mas"))]
+    let context = tauri::generate_context!(capabilities = ["dmg-macos-capability.json"]);
     let b = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init());
-    #[cfg(desktop)]
+    #[cfg(all(desktop, feature = "dmg"))]
     let b = b.plugin(tauri_plugin_updater::Builder::new().build()).plugin(tauri_plugin_process::init())
         .on_menu_event(|app, e| match e.id().as_ref() {
             "quit" => { let _ = app.emit("quit-requested", ()); }
@@ -1601,9 +1689,11 @@ pub fn run() {
             piper::piper_ready, piper::piper_download, piper::piper_remove, piper::piper_cancel, piper::piper_synthesize,
             voice_clean::voice_clean_ready, voice_clean::voice_clean_download, voice_clean::voice_clean_remove, voice_clean::voice_clean_cancel,
             probe, save_project, save_chapters, save_srt, save_png, save_timeline, read_timeline, open_project, recovery_path, work_begin, work_end, write_frame, export_run, loudness_measure, audio_fx, sync_multicam, speech_regions, stabilize::video_stab, stabilize::cancel_video_stab, proxy_render, write_work, read_lut, lut_library, lut_add, lut_remove, sfx_library, sfx_import, overlay_library,
-            cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, bg_export_begin, bg_export_progress, bg_export_end, speech_to_text, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw
+            cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, bg_export_begin, bg_export_progress, bg_export_end, speech_to_text, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw, build_flavor, bookmarks::bookmark_add
         ])
         .setup(|app| {
+            #[cfg(all(target_os = "macos", feature = "mas"))]
+            bookmarks::restore(app.handle());
             #[cfg(target_os = "macos")]
             app.set_menu(app_menu(app.handle())?)?;
             app.manage(mcp::Bridge::start(app.handle().clone()));
@@ -1627,7 +1717,7 @@ pub fn run() {
             }
             _ => {}
         } })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Maqto")
         .run(|app, e| {
             // macOS hands double-clicked files over as an event

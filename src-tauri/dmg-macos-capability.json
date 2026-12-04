@@ -1,0 +1,14 @@
+{
+  "$schema": "gen/schemas/desktop-schema.json",
+  "identifier": "dmg-macos",
+  "platforms": [
+    "macOS"
+  ],
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "updater:default",
+    "process:allow-restart"
+  ]
+}
