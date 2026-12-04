@@ -118,6 +118,7 @@
     },
     "createUpdaterArtifacts": true,
     "iOS": {
+      "developmentTeam": "9S6TVY3P9Q",
       "frameworks": [
         "Accelerate"
       ]
