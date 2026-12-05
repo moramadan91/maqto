@@ -43,9 +43,10 @@ whisper-rs = { version = "0.16", features = ["metal"], optional = true }
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSLocale", "NSOperation", "NSArray", "NSError", "NSSet", "NSIndexSet"] }
-objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIApplication", "block2"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIApplication", "UIWindow", "UIView", "UIResponder", "UIScene", "UIWindowScene", "block2"] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNNotificationSound", "block2"] }
 objc2-speech = "0.3"
+objc2-authentication-services = "0.3"
 objc2-vision = "0.3"
 objc2-core-video = "0.3"
 objc2-core-foundation = "0.3"

@@ -52,6 +52,269 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppleCred {
+    id_token: String,
+    email: Option<String>,
+    given_name: Option<String>,
+    family_name: Option<String>,
+}
+
+// Authentication Services UI is presented by the native iOS window. The iOS
+// implementation is kept in a dedicated module so desktop builds need no APIs.
+#[tauri::command]
+async fn apple_sign_in(app: AppHandle, nonce: String) -> Result<AppleCred, String> {
+    #[cfg(target_os = "ios")]
+    { ios_auth::apple_sign_in(app, nonce).await }
+    #[cfg(not(target_os = "ios"))]
+    { let _ = (app, nonce); Err("unsupported".into()) }
+}
+
+#[tauri::command]
+async fn web_auth(app: AppHandle, url: String, scheme: String) -> Result<String, String> {
+    #[cfg(target_os = "ios")]
+    { ios_auth::web_auth(app, url, scheme).await }
+    #[cfg(not(target_os = "ios"))]
+    { let _ = (app, url, scheme); Err("unsupported".into()) }
+}
+
+#[cfg(target_os = "ios")]
+mod ios_auth {
+    use super::AppleCred;
+    use block2::RcBlock;
+    use objc2::define_class;
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{msg_send, AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
+    use objc2_authentication_services::*;
+    use objc2_foundation::{NSArray, NSError, NSString, NSURL};
+    use objc2_ui_kit::{UIApplication, UIWindow, UIWindowScene};
+    use std::sync::mpsc;
+    use std::{cell::RefCell, collections::HashMap};
+    use tauri::AppHandle;
+
+    /// Window the Apple / web-auth sheets anchor to: a foreground scene's key
+    /// window first, then any scene window, then any application window.
+    fn key_window() -> Option<Retained<UIWindow>> {
+        unsafe {
+            let app: Retained<UIApplication> = msg_send![UIApplication::class(), sharedApplication];
+            let scenes = app.connectedScenes().allObjects();
+            for i in 0..scenes.count() {
+                let Ok(scene) = scenes.objectAtIndex(i).downcast::<UIWindowScene>() else { continue };
+                if let Some(window) = scene.keyWindow() {
+                    return Some(window);
+                }
+                if let Some(window) = scene.windows().firstObject() {
+                    return Some(window);
+                }
+            }
+            None
+        }
+    }
+
+    struct SignInIvars {
+        tx: std::sync::Mutex<Option<mpsc::Sender<Result<AppleCred, String>>>>,
+        controller: std::sync::Mutex<Option<Retained<ASAuthorizationController>>>,
+    }
+
+    // ASAuthorizationController's delegate reference is weak. Hold the
+    // delegate on the main thread until its terminal callback, then remove it.
+    thread_local! {
+        static SIGN_IN_DELEGATES: RefCell<HashMap<usize, Retained<SignInDelegate>>> = RefCell::new(HashMap::new());
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "MaqtoSignInDelegate"]
+        #[ivars = SignInIvars]
+        struct SignInDelegate;
+
+        unsafe impl NSObjectProtocol for SignInDelegate {}
+
+        unsafe impl ASAuthorizationControllerDelegate for SignInDelegate {
+            #[unsafe(method(authorizationController:didCompleteWithAuthorization:))]
+            fn _did_complete(&self, _controller: &ASAuthorizationController, authorization: &ASAuthorization) {
+                let result = unsafe { apple_credential(authorization) };
+                finish_sign_in(self.ivars(), result);
+                release_sign_in_delegate(self);
+            }
+
+            #[unsafe(method(authorizationController:didCompleteWithError:))]
+            fn _did_fail(&self, _controller: &ASAuthorizationController, error: &NSError) {
+                let result = if error.code() == ASAuthorizationError::Canceled.0 {
+                    Err("cancelled".to_string())
+                } else {
+                    Err(error.localizedDescription().to_string())
+                };
+                finish_sign_in(self.ivars(), result);
+                release_sign_in_delegate(self);
+            }
+        }
+
+        unsafe impl ASAuthorizationControllerPresentationContextProviding for SignInDelegate {
+            #[unsafe(method(presentationAnchorForAuthorizationController:))]
+            fn _anchor(&self, _controller: &ASAuthorizationController) -> *mut UIWindow {
+                let window = key_window().unwrap_or_else(|| unsafe { UIWindow::new(MainThreadMarker::new_unchecked()) });
+                Retained::autorelease_return(window)
+            }
+        }
+    );
+
+    fn finish_sign_in(ivars: &SignInIvars, result: Result<AppleCred, String>) {
+        if let Ok(mut slot) = ivars.tx.lock() {
+            if let Some(tx) = slot.take() {
+                let _ = tx.send(result);
+            }
+        }
+    }
+
+    fn release_sign_in_delegate(delegate: &SignInDelegate) {
+        // Keep the receiver alive until this callback method has finished.
+        let Some(_keep_alive) = (unsafe {
+            Retained::retain(delegate as *const SignInDelegate as *mut SignInDelegate)
+        }) else { return };
+        if let Ok(mut slot) = delegate.ivars().controller.lock() {
+            slot.take();
+        }
+        let key = delegate as *const SignInDelegate as usize;
+        SIGN_IN_DELEGATES.with(|delegates| { delegates.borrow_mut().remove(&key); });
+    }
+
+    unsafe fn apple_credential(authorization: &ASAuthorization) -> Result<AppleCred, String> {
+        let credential = authorization.credential();
+        let Ok(apple) = credential.downcast::<ASAuthorizationAppleIDCredential>() else {
+            return Err("unsupported credential".to_string());
+        };
+        let Some(token) = apple.identityToken() else {
+            return Err("missing identity token".to_string());
+        };
+        let id_token =
+            String::from_utf8(token.to_vec()).map_err(|_| "invalid identity token".to_string())?;
+        let name = apple.fullName();
+        Ok(AppleCred {
+            id_token,
+            email: apple.email().map(|address| address.to_string()),
+            given_name: name.as_ref().and_then(|n| n.givenName()).map(|n| n.to_string()),
+            family_name: name.as_ref().and_then(|n| n.familyName()).map(|n| n.to_string()),
+        })
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "MaqtoWebAuthAnchor"]
+        #[ivars = ()]
+        struct WebAuthAnchor;
+
+        unsafe impl NSObjectProtocol for WebAuthAnchor {}
+
+        unsafe impl ASWebAuthenticationPresentationContextProviding for WebAuthAnchor {
+            #[unsafe(method(presentationAnchorForWebAuthenticationSession:))]
+            fn _anchor(&self, _session: &ASWebAuthenticationSession) -> *mut UIWindow {
+                let window = key_window().unwrap_or_else(|| unsafe { UIWindow::new(MainThreadMarker::new_unchecked()) });
+                Retained::autorelease_return(window)
+            }
+        }
+    );
+
+    // Native completion blocks own the sender. They remain alive for the full
+    // Authentication Services transaction; the async command waits off-main.
+    pub async fn apple_sign_in(app: AppHandle, nonce: String) -> Result<AppleCred, String> {
+        let (tx, rx) = mpsc::channel();
+        app.run_on_main_thread(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+                let Some(mtm) = MainThreadMarker::new() else {
+                    let _ = tx.send(Err("sign-in must run on the main thread".to_string()));
+                    return;
+                };
+                let provider = ASAuthorizationAppleIDProvider::new();
+                let request = provider.createRequest();
+                request.setNonce(Some(&NSString::from_str(&nonce)));
+                let scopes = NSArray::from_slice(&[
+                    ASAuthorizationScopeFullName, ASAuthorizationScopeEmail,
+                ]);
+                request.setRequestedScopes(Some(&scopes));
+                let req: &ASAuthorizationRequest = &request;
+                let requests = NSArray::from_slice(&[req]);
+                let controller = ASAuthorizationController::initWithAuthorizationRequests(
+                    ASAuthorizationController::alloc(),
+                    &requests,
+                );
+                let delegate: Retained<SignInDelegate> = msg_send![
+                    super(SignInDelegate::alloc(mtm).set_ivars(SignInIvars {
+                        tx: std::sync::Mutex::new(Some(tx)),
+                        controller: std::sync::Mutex::new(None),
+                    })),
+                    init
+                ];
+                controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                controller.setPresentationContextProvider(Some(ProtocolObject::from_ref(&*delegate)));
+                if let Ok(mut slot) = delegate.ivars().controller.lock() {
+                    *slot = Some(controller.clone());
+                }
+                controller.performRequests();
+                let key = &*delegate as *const SignInDelegate as usize;
+                SIGN_IN_DELEGATES.with(|delegates| { delegates.borrow_mut().insert(key, delegate); });
+            }));
+            if result.is_err() { /* Keep panics from crossing the UI callback boundary. */ }
+        }).map_err(|e| e.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|e| e.to_string())?)
+            .await.map_err(|e| e.to_string())?
+    }
+
+    pub async fn web_auth(app: AppHandle, url: String, scheme: String) -> Result<String, String> {
+        let (tx, rx) = mpsc::channel();
+        app.run_on_main_thread(move || unsafe {
+            let parsed = NSURL::URLWithString(&NSString::from_str(&url));
+            let Some(parsed) = parsed else { let _ = tx.send(Err("invalid URL".into())); return; };
+            let scheme = NSString::from_str(&scheme);
+            let Some(mtm) = MainThreadMarker::new() else {
+                let _ = tx.send(Err("authentication must run on the main thread".to_string()));
+                return;
+            };
+            let anchor: Retained<WebAuthAnchor> =
+                msg_send![super(WebAuthAnchor::alloc(mtm).set_ivars(())), init];
+            // Shared with the completion block below so the session and its
+            // anchor live until Authentication Services calls it exactly once.
+            let alive: std::rc::Rc<
+                std::cell::Cell<
+                    Option<(Retained<ASWebAuthenticationSession>, Retained<WebAuthAnchor>)>,
+                >,
+            > = Default::default();
+            let alive_in_block = alive.clone();
+            let callback_tx = tx.clone();
+            let callback = RcBlock::new(move |callback_url: *mut NSURL, error: *mut NSError| {
+                // Break the session -> block -> session retain cycle now that
+                // the transaction is done; both deallocate with this block.
+                let _keep_alive = alive_in_block.take();
+                if let Some(callback_url) = callback_url.as_ref() {
+                    match callback_url.absoluteString() {
+                        Some(s) => { let _ = callback_tx.send(Ok(s.to_string())); }
+                        None => { let _ = callback_tx.send(Err("authentication failed".into())); }
+                    }
+                } else if let Some(error) = error.as_ref() {
+                    let _ = callback_tx.send(Err(if error.code() == 1 { "cancelled".into() } else { error.localizedDescription().to_string() }));
+                } else { let _ = callback_tx.send(Err("authentication failed".into())); }
+            });
+            #[allow(deprecated)]
+            let session = ASWebAuthenticationSession::initWithURL_callbackURLScheme_completionHandler(
+                ASWebAuthenticationSession::alloc(), &parsed, Some(&scheme), RcBlock::as_ptr(&callback),
+            );
+            session.setPresentationContextProvider(Some(ProtocolObject::from_ref(&*anchor)));
+            session.setPrefersEphemeralWebBrowserSession(false);
+            alive.set(Some((session.clone(), anchor)));
+            if !session.start() {
+                alive.take();
+                let _ = tx.send(Err("authentication session could not start".into()));
+            }
+        }).map_err(|e| e.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|e| e.to_string())?)
+            .await.map_err(|e| e.to_string())?
+    }
+}
+
 #[cfg(target_os = "ios")]
 fn configure_ios_page_scroll(inner: *mut std::ffi::c_void) {
     use objc2::{msg_send, runtime::AnyObject};
@@ -1704,7 +1967,7 @@ pub fn run() {
             piper::piper_ready, piper::piper_download, piper::piper_remove, piper::piper_cancel, piper::piper_synthesize,
             voice_clean::voice_clean_ready, voice_clean::voice_clean_download, voice_clean::voice_clean_remove, voice_clean::voice_clean_cancel,
             probe, save_project, save_chapters, save_srt, save_png, save_timeline, read_timeline, open_project, recovery_path, work_begin, work_end, write_frame, export_run, loudness_measure, audio_fx, sync_multicam, speech_regions, stabilize::video_stab, stabilize::cancel_video_stab, proxy_render, write_work, read_lut, lut_library, lut_add, lut_remove, sfx_library, sfx_import, overlay_library,
-            cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, bg_export_begin, bg_export_progress, bg_export_end, speech_to_text, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw, build_flavor, bookmarks::bookmark_add
+            cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, bg_export_begin, bg_export_progress, bg_export_end, speech_to_text, apple_sign_in, web_auth, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw, build_flavor, bookmarks::bookmark_add
         ])
         .setup(|app| {
             #[cfg(all(target_os = "macos", feature = "mas"))]
