@@ -6,6 +6,9 @@ cd "$(dirname "$0")/../src-tauri/gen/apple"
 /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.applesignin' maqto_iOS/maqto_iOS.entitlements 2>/dev/null || true
 /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.applesignin array' maqto_iOS/maqto_iOS.entitlements
 /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.applesignin:0 string Default' maqto_iOS/maqto_iOS.entitlements
+/usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.associated-domains' maqto_iOS/maqto_iOS.entitlements 2>/dev/null || true
+/usr/libexec/PlistBuddy -c 'Add :com.apple.developer.associated-domains array' maqto_iOS/maqto_iOS.entitlements
+/usr/libexec/PlistBuddy -c 'Add :com.apple.developer.associated-domains:0 string webcredentials:maqtoapp.com' maqto_iOS/maqto_iOS.entitlements
 grep -q 'TARGETED_DEVICE_FAMILY: 1' project.yml || sed -i.bak 's/^        ENABLE_BITCODE: false$/        ENABLE_BITCODE: false\n        TARGETED_DEVICE_FAMILY: 1/' project.yml
 sed -i.bak 's/TARGETED_DEVICE_FAMILY = "1,2";/TARGETED_DEVICE_FAMILY = 1;/' ./*.xcodeproj/project.pbxproj
 rm -f project.yml.bak ./*.xcodeproj/project.pbxproj.bak

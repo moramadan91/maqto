@@ -149,6 +149,11 @@ h3 { font-size: 14px; margin: 22px 2px 10px; color: var(--dim); font-weight: 700
 .acode::placeholder { letter-spacing: .35em; }
 .mfarow { font: inherit; font-size: 14px; font-weight: 800; display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; box-sizing: border-box; min-height: 48px; padding: 12px; border-radius: 10px; background: var(--glass); border: 1px solid var(--stroke); margin-top: 8px; color: var(--text); }
 .mfarow .st { color: var(--dim); font-weight: 700; }
+.pkrow { display: flex; align-items: center; gap: 10px; background: var(--glass); border: 1px solid var(--stroke); border-radius: 8px; padding: 8px 12px; margin-top: 8px; }
+.pkrow .pknm { flex: 1; min-width: 0; }
+.pkrow b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pkrow span { font-size: 12px; color: var(--dim); }
+.pkrow .alink { flex: none; }
 .aqr { display: block; width: 180px; height: 180px; margin: 8px auto; padding: 10px; background: #fff; border-radius: 12px; box-sizing: content-box; }
 .asec { display: flex; gap: 8px; align-items: stretch; margin-bottom: 8px; }
 .asec code { flex: 1; direction: ltr; text-align: center; letter-spacing: 1px; font-size: 13px; background: var(--well); border: 1px solid var(--stroke); border-radius: 8px; padding: 12px 8px; overflow-wrap: anywhere; align-content: center; }
@@ -2514,16 +2519,23 @@ document.fonts && document.fonts.ready.then(draw);
 go('home');
 
 /* ---------- account: optional sign-in (Supabase). The app works fully without an account ---------- */
-let sb = null, acctUser = null, acctReq = 0;
+let sb = null, acctUser = null, acctReq = 0, pkCache = [], pkUid = null;
 const SB_ON = () => !!(SB_URL && SB_KEY);
 const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
 async function sbc() {
   if (!sb) {
     const { createClient } = await import('./vendor/supabase.min.mjs');
-    sb = createClient(SB_URL, SB_KEY, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: localStorage } });
+    sb = createClient(SB_URL, SB_KEY, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: localStorage, experimental: { passkey: true } } });
     sb.auth.onAuthStateChange(() => updateAccountBtn());
   }
   return sb;
+}
+function pkClear() { // drop cached rows + rendered list/count so a previous user never flashes
+  pkCache = []; pkUid = null;
+  try {
+    const st = $('#aPkSt'); if (st) st.textContent = '…';
+    const box = $('#aPkList'); if (box) box.innerHTML = '<p class="amsg">…</p>';
+  } catch {}
 }
 async function updateAccountBtn() {
   const b = $('#acctBtn'); if (!b) return;
@@ -2542,7 +2554,10 @@ async function updateAccountBtn() {
     }
   } catch {}
   if (req !== acctReq) return; // a newer refresh started: ignore this stale result
+  const prevId = (acctUser && (acctUser.id || acctUser.email)) || null;
+  const nextId = (u && (u.id || u.email)) || null;
   acctUser = u;
+  if (prevId !== nextId) pkClear(); // session changed user (incl. sign-out): never keep old rows
   if (u) {
     const ch = ((u.user_metadata && u.user_metadata.full_name) || u.email || '?').trim().charAt(0) || '?';
     b.textContent = ch.toUpperCase(); b.classList.add('me');
@@ -2557,12 +2572,19 @@ $('#acctBtn').onclick = openAccount;
 if (SB_ON()) updateAccountBtn(); // read the session without blocking startup
 const APPLE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.7 12.9c0-2.4 2-3.6 2.1-3.7-1.1-1.7-2.9-1.9-3.5-1.9-1.5-.2-2.9.9-3.7.9-.8 0-1.9-.9-3.2-.9-1.6 0-3.1 1-4 2.4-1.7 2.9-.4 7.3 1.2 9.7.8 1.2 1.8 2.5 3.1 2.4 1.2-.1 1.7-.8 3.2-.8s1.9.8 3.2.8c1.3 0 2.2-1.2 3-2.4.9-1.4 1.3-2.7 1.3-2.8-.1 0-2.7-1-2.7-3.7zM14.4 5.6c.7-.8 1.1-1.9 1-3-1 0-2.1.6-2.8 1.4-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.8-1.4z"/></svg>';
 const GOOGLE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09C6.22 6.86 8.87 4.75 12 4.75z"/></svg>';
+const PK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L20 3M16 7l3 3M13.5 9.5l2.5 2.5"/></svg>';
 function authMsg(e) { // friendly Arabic message for common Supabase errors
   const m = String((e && (e.message || e.msg || e.error_description)) || e || '');
   const code = String((e && (e.code || e.status)) || '');
   if (/cancelled/i.test(m)) return ''; // user-cancelled: callers stay silent
   if (/AuthorizationError/i.test(m)) return T('ما قدرناش نسجّل دخولك بحساب Apple. اتأكد إنك داخل بحساب Apple في الإعدادات وحاول تاني.');
   if (/unsupported/i.test(m)) return T('الطريقة دي مش مدعومة على الجهاز ده.');
+  if (/passkey_disabled/i.test(m + ' ' + code)) return T('مفاتيح المرور مش متفعّلة للحساب ده');
+  if (/webauthn_credential_exists|already[^.]*passkey|passkey[^.]*already/i.test(m)) return T('الجهاز ده مسجّل عليه مفتاح مرور للحساب ده');
+  if (/webauthn_credential_not_found|no[^.]*passkey|passkey[^.]*not.?found/i.test(m)) return T('مفيش مفتاح مرور للحساب ده — سجّل الدخول بطريقة تانية');
+  if (/webauthn_challenge_expired|challenge[^.]*expired/i.test(m)) return T('انتهت مهلة مفتاح المرور — حاول تاني');
+  if (/webauthn_verification_failed|verification[^.]*failed/i.test(m)) return T('مفتاح المرور ما اتأكدش — حاول تاني');
+  if (/too_many_passkeys|too many passkeys/i.test(m + ' ' + code)) return T('مفاتيح المرور كتير — امسح واحد قديم');
   if (/over_email_send_rate_limit|rate.?limit|429|too many|security purposes/i.test(m + ' ' + code)) return T('محاولات كتير — استنى كام دقيقة وحاول تاني');
   if (/invalid login credentials/i.test(m)) return T('الإيميل أو كلمة المرور غلط');
   if (/email not confirmed/i.test(m)) return T('الإيميل لسه متأكدش — دخل الكود اللي اتبعتلك');
@@ -2631,6 +2653,99 @@ async function emailPassword(mode, em, pw, say, busy) { // shared email step: si
     }
   } catch (e) { failAuth(e, say, () => em); } finally { busy(false); }
 }
+/* ---------- passkeys: native only (REAL), WebAuthn ceremony runs in the Rust bridge ---------- */
+const PK_OFFER_KEY = 'maqto-pk-offered';
+let pkFreshSignup = false;
+async function passkeySignIn(say, busy) { // shared by the sheet and the welcome screen
+  busy(true); say(null);
+  try {
+    const c = await sbc();
+    const { data: o, error } = await c.auth.passkey.startAuthentication();
+    if (error) throw error;
+    const credential = await invoke('passkey_assert', { options: o.options }); // rejects 'cancelled' on user cancel
+    const { error: e2 } = await c.auth.passkey.verifyAuthentication({ challengeId: o.challenge_id, credential });
+    if (e2) throw e2;
+    await postSignIn(c); // same finish as password: aal gate, welcome flag, toast
+  } catch (e) { failAuth(e, say); } finally { busy(false); } // cancelled stays silent via failAuth
+}
+async function pkRegister(c) { // register a passkey on this device; returns 'cancel' when the user backs out
+  const { data: o, error } = await c.auth.passkey.startRegistration();
+  if (error) throw error;
+  let credential;
+  try { credential = await invoke('passkey_register', { options: o.options }); } // rejects 'cancelled' on user cancel
+  catch (e) { if (silentAuth(e)) return 'cancel'; throw e; }
+  const { error: e2 } = await c.auth.passkey.verifyRegistration({ challengeId: o.challenge_id, credential });
+  if (e2) throw e2;
+  return true;
+}
+function pkDate(iso) { try { const t = new Date(iso); return isNaN(t) ? '' : t.toLocaleDateString(); } catch { return ''; } }
+function pkListOf(data) { // Supabase returns the raw body: accept an array or a {passkeys} wrapper
+  const d = data && data.passkeys ? data.passkeys : (Array.isArray(data) ? data : (data && data.data) || []);
+  return Array.isArray(d) ? d : [];
+}
+function pkIdOf(p) { return p && (p.id || p.passkey_id || p.passkeyId); }
+async function pkRefresh(c) { // redraw the signed-in passkey list; names and dates via textContent only
+  const st = $('#aPkSt'), box = $('#aPkList'); if (!box) return;
+  const myUid = (acctUser && (acctUser.id || acctUser.email)) || null;
+  pkUid = myUid;
+  if (st) st.textContent = '…';
+  box.innerHTML = '<p class="amsg">…</p>'; // loading: never paint cached rows from a previous user
+  try {
+    const { data, error } = await c.auth.passkey.list();
+    if (error) throw error;
+    if (myUid !== ((acctUser && (acctUser.id || acctUser.email)) || null)) return; // user changed mid-flight: drop stale rows
+    pkCache = pkListOf(data); pkUid = myUid;
+    if (st) st.textContent = String(pkCache.length);
+    if (!pkCache.length) { box.innerHTML = `<p class="amsg" id="aPkEmpty">${T('مفيش مفاتيح مرور لسه')}</p>`; return; }
+    box.innerHTML = pkCache.map((p, i) => `<div class="pkrow"><div class="pknm"><b id="aPkN${i}"></b><span id="aPkD${i}"></span></div><button class="alink" id="aPkX${i}">${T('امسح')}</button></div>`).join('');
+    pkCache.forEach((p, i) => {
+      const n = $('#aPkN' + i); if (n) n.textContent = String((p && (p.friendly_name || p.name)) || T('مفتاح مرور'));
+      const dt = $('#aPkD' + i); if (dt) dt.textContent = pkDate(p && p.created_at);
+      const x = $('#aPkX' + i); if (x) x.onclick = () => pkDelConfirm(c, p);
+    });
+  } catch (e) { if (st) st.textContent = ''; sayPk(authMsg(e)); }
+}
+function sayPk(m) { const el = $('#aMsg'); if (!el) return; el.hidden = !m; el.classList.toggle('err', !!m); if (m) el.textContent = m; }
+function pkDelConfirm(c, p) { // confirm, then delete and refresh the list
+  const v = $('#veil'), nm = String((p && (p.friendly_name || p.name)) || T('مفتاح مرور')), pid = pkIdOf(p);
+  v.innerHTML = `<div class="alert glass" role="alertdialog" aria-label="${T('امسح مفتاح المرور؟')}"><div class="ic" style="background:#ff7a8a">${ico('del')}</div><b>${T('امسح مفتاح المرور؟')}</b><p class="amsg" id="aPkDelName" style="text-align:center"></p><div class="opts"><button class="pri" id="aPkDelYes" style="background:#ff7a8a">${T('امسح مفتاح المرور')}</button><button class="no" id="aPkDelNo">${T('إلغاء')}</button></div></div>`;
+  v.hidden = false; v.onclick = e => { if (e.target === v) v.hidden = true; };
+  $('#aPkDelName').textContent = nm; // server data: text only, never markup
+  $('#aPkDelNo').onclick = () => { v.hidden = true; };
+  $('#aPkDelYes').onclick = async () => {
+    v.hidden = true; sayPk(null);
+    try {
+      const { error } = await c.auth.passkey.delete({ passkeyId: pid });
+      if (error) throw error;
+      signedInSheet(); // re-render refreshes the list
+    } catch (e) { if (!silentAuth(e)) sayPk(authMsg(e)); }
+  };
+}
+function pkOfferMaybe(c) { // one-time gentle nudge after the first code-confirmed sign-up
+  const fresh = pkFreshSignup; pkFreshSignup = false; // consume even off native: the moment is gone
+  if (!REAL || !fresh) return;
+  let seen = null; try { seen = localStorage.getItem(PK_OFFER_KEY); } catch {}
+  if (seen) return;
+  try { localStorage.setItem(PK_OFFER_KEY, '1'); } catch {}
+  pkOfferStep(c);
+}
+function pkOfferStep(c) {
+  sheet(T('مفاتيح المرور'), `<p class="amsg">${T('ضيف مفتاح مرور عشان تدخل ببصمة الإيد المرة الجاية')}</p>`
+    + `<p class="amsg" id="aMsg" role="status" hidden></p>`
+    + `<button class="pill" id="aPkOfferAdd" style="width:100%;min-height:48px;margin-top:4px">${T('ضيف مفتاح مرور')}</button>`
+    + `<button class="alink" id="aPkOfferNo">${T('مش دلوقتي')}</button>`);
+  const say = (m, err) => { const el = $('#aMsg'); if (!el) return; el.hidden = !m; el.classList.toggle('err', !!err); if (m) el.textContent = m; };
+  const busy = on => { const b = $('#shB'); if (b) b.querySelectorAll('button').forEach(x => { if (!x.dataset.cool) x.disabled = on; }); };
+  $('#aPkOfferNo').onclick = () => signedInSheet();
+  $('#aPkOfferAdd').onclick = async () => {
+    busy(true); say(null);
+    try {
+      const r = await pkRegister(c);
+      if (r === 'cancel') { signedInSheet(); return; }
+      toast(T('اتضاف مفتاح المرور')); signedInSheet();
+    } catch (e) { if (!silentAuth(e)) say(authMsg(e), true); } finally { busy(false); }
+  };
+}
 function armCool(btn, secs) { // 60s resend cooldown with countdown; survives busy() toggles
   secs = secs || 60;
   if (!btn.dataset.base) btn.dataset.base = btn.textContent;
@@ -2669,7 +2784,7 @@ function aalErrorStep(c, doneToast) { // AAL lookup failed: stay signed out, off
   };
   $('#aOut').onclick = async () => { // give up the uncertain session, stay signed out
     try { await c.auth.signOut({ scope: 'local' }); } catch {}
-    acctUser = null; signedOutSheet(); updateAccountBtn();
+    acctUser = null; pkClear(); signedOutSheet(); updateAccountBtn();
   };
 }
 async function postSignIn(c, doneToast) { // shared finish: aal2 gate first, toast only when fully signed in
@@ -2677,6 +2792,7 @@ async function postSignIn(c, doneToast) { // shared finish: aal2 gate first, toa
   if (g.error) { aalErrorStep(c, doneToast); return; } // AAL unknown: never treat as signed in
   if (!g.need || !g.factor) {
     acctUser = (await c.auth.getUser()).data.user; closeSheet(); welcomeDone(); toast(doneToast || T('اتسجلت الدخول')); updateAccountBtn();
+    pkOfferMaybe(c); // first code-confirmed sign-up only: one-time passkey nudge
     return;
   }
   mfaGateStep(c, g.factor, doneToast);
@@ -2702,7 +2818,7 @@ function mfaGateStep(c, factor, doneToast) { // sign-in is held at aal1: verify 
   $('#aBack').onclick = async () => { // cancel: give up the aal1 session, stay signed out
     busy(true);
     try { await c.auth.signOut({ scope: 'local' }); } catch {}
-    acctUser = null; signedOutSheet(); updateAccountBtn();
+    acctUser = null; pkClear(); signedOutSheet(); updateAccountBtn();
   };
 }
 function emailCodeStep(email) { // sign-up confirmation by 6-digit code, no web page
@@ -2721,6 +2837,7 @@ function emailCodeStep(email) { // sign-up confirmation by 6-digit code, no web 
       const c = await sbc();
       const { error } = await c.auth.verifyOtp({ email, token: code, type: 'signup' });
       if (error) throw error;
+      pkFreshSignup = true; // first sign-in after an email/password sign-up: offer a passkey once
       await postSignIn(c);
     } catch (e) { say(authMsg(e), true); } finally { busy(false); }
   };
@@ -2796,6 +2913,7 @@ function signedOutSheet() {
   let mode = 'in'; // 'in' | 'up'
   sheet(T('الحساب'), `<button class="abtn apple" id="aApple">${APPLE_SVG}<span>${T('تسجيل الدخول مع Apple')}</span></button>`
     + `<button class="abtn google" id="aGoogle">${GOOGLE_SVG}<span>${T('المتابعة مع Google')}</span></button>`
+    + (REAL ? `<button class="abtn google" id="aPk">${PK_SVG}<span>${T('دخول بـ Passkey')}</span></button>` : '')
     + `<div class="adiv"><i></i><span>${T('أو')}</span><i></i></div>`
     + `<input class="afield" id="aEmail" type="email" autocomplete="email" placeholder="${T('البريد الإلكتروني')}" aria-label="${T('البريد الإلكتروني')}">`
     + `<input class="afield" id="aPass" type="password" autocomplete="current-password" placeholder="${T('كلمة المرور')}" aria-label="${T('كلمة المرور')}">`
@@ -2823,6 +2941,7 @@ function signedOutSheet() {
   };
   $('#aApple').onclick = () => appleSignIn(say, busy, () => $('#aEmail').value.trim());
   $('#aGoogle').onclick = () => googleSignIn(say, busy);
+  if ($('#aPk')) $('#aPk').onclick = () => passkeySignIn(say, busy); // native only: hidden off iOS
   $('#aGo').onclick = () => { const v = valid(); if (!v) return; emailPassword(mode, v.em, v.pw, say, busy); };
   $('#aForgot').onclick = () => forgotEmailStep();
 }
@@ -2832,6 +2951,7 @@ const welcomedGet = () => { try { return localStorage.getItem(WELCOME_KEY); } ca
 function welcomeHtml() {
   return `<button class="abtn apple" id="wApple">${APPLE_SVG}<span>${T('تسجيل الدخول مع Apple')}</span></button>`
     + `<button class="abtn google" id="wGoogle">${GOOGLE_SVG}<span>${T('المتابعة مع Google')}</span></button>`
+    + (REAL ? `<button class="abtn google" id="wPk">${PK_SVG}<span>${T('دخول بـ Passkey')}</span></button>` : '')
     + `<div class="adiv"><i></i><span>${T('أو')}</span><i></i></div>`
     + `<input class="afield" id="wEmail" type="email" autocomplete="email" placeholder="${T('البريد الإلكتروني')}" aria-label="${T('البريد الإلكتروني')}">`
     + `<input class="afield" id="wPass" type="password" autocomplete="current-password" placeholder="${T('كلمة المرور')}" aria-label="${T('كلمة المرور')}">`
@@ -2867,6 +2987,7 @@ function showWelcome() {
     };
     $('#wApple').onclick = () => appleSignIn(say, busy, () => $('#wEmail').value.trim());
     $('#wGoogle').onclick = () => googleSignIn(say, busy);
+    if ($('#wPk')) $('#wPk').onclick = () => passkeySignIn(say, busy); // native only: hidden off iOS
     $('#wGo').onclick = () => { const v = valid(); if (!v) return; emailPassword(mode, v.em, v.pw, say, busy); };
     $('#wForgot').onclick = () => forgotEmailStep();
   }
@@ -2898,6 +3019,7 @@ function signedInSheet() {
   sheet(T('الحساب'), `${nm ? `<p class="amsg" id="aWho" style="color:var(--text);font-weight:800;font-size:15px"></p>` : ''}<p class="amsg" id="aMail"></p>`
     + `<p class="amsg" id="aMsg" role="status" hidden></p>`
     + `<button class="mfarow" id="aMfa"><span>${T('التحقق بخطوتين')}</span><span class="st" id="aMfaSt">…</span></button>`
+    + (REAL ? `<div class="mfarow" id="aPkRow"><span>${T('مفاتيح المرور')}</span><span class="st" id="aPkSt">…</span></div><div id="aPkList"></div><button class="ghost" id="aPkAdd" style="width:100%;min-height:48px;margin-top:8px">${T('ضيف مفتاح مرور')}</button>` : '')
     + `<button class="pill" id="aOut" style="width:100%;min-height:48px;margin-top:4px">${T('تسجيل الخروج')}</button>`
     + `<button class="adel" id="aDel">${T('امسح الحساب')}</button>`);
   const w = $('#aWho'); if (w) w.textContent = nm; // never innerHTML: names and emails are untrusted text
@@ -2931,6 +3053,17 @@ function signedInSheet() {
     catch { el.textContent = T('مقفول'); }
   };
   refreshMfa();
+  if ($('#aPkAdd')) { // native only: passkey list + registration
+    (async () => { try { await pkRefresh(await sbc()); } catch {} })();
+    $('#aPkAdd').onclick = async () => {
+      const btn = $('#aPkAdd'); btn.disabled = true; say(null);
+      try {
+        const r = await pkRegister(await sbc());
+        if (r === 'cancel') { signedInSheet(); return; }
+        toast(T('اتضاف مفتاح المرور')); signedInSheet(); // re-render refreshes the list
+      } catch (e) { if (!silentAuth(e)) say(authMsg(e), true); btn.disabled = false; }
+    };
+  }
   $('#aMfa').onclick = async () => {
     const btn = $('#aMfa'); btn.disabled = true; say(null);
     try {
@@ -2950,7 +3083,7 @@ function signedInSheet() {
   };
   $('#aOut').onclick = async () => {
     try { await (await sbc()).auth.signOut({ scope: 'local' }); } catch {}
-    acctUser = null; closeSheet(); updateAccountBtn();
+    acctUser = null; pkClear(); closeSheet(); updateAccountBtn();
   };
   $('#aDel').onclick = () => {
     const v = $('#veil');
@@ -2974,7 +3107,7 @@ function signedInSheet() {
       const { error } = await c.rpc('delete_user');
       if (error) throw error; // delete failed: no sign-out, no success toast, just the friendly error
       await c.auth.signOut({ scope: 'local' });
-      acctUser = null; closeSheet(); updateAccountBtn(); toast(T('اتمسح الحساب'));
+      acctUser = null; pkClear(); closeSheet(); updateAccountBtn(); toast(T('اتمسح الحساب'));
     } catch (e) { say(authMsg(e), true); }
   }
   function delCodeStep(c, factor) { // aal2 code before delete
@@ -3098,6 +3231,16 @@ const EN = {
   'سجّل دخولك علشان تحفظ حسابك — أو كمّل من غير حساب': 'Sign in to keep your account — or continue without one', 'كمّل من غير حساب': 'Continue without an account',
   'ما قدرناش نسجّل دخولك بحساب Apple. اتأكد إنك داخل بحساب Apple في الإعدادات وحاول تاني.': "Couldn't sign in with Apple. Make sure you're signed in to your Apple Account in Settings and try again.",
   'الطريقة دي مش مدعومة على الجهاز ده.': "This sign-in method isn't supported on this device.",
+  'دخول بـ Passkey': 'Sign in with a passkey', 'مفاتيح المرور': 'Passkeys', 'مفتاح مرور': 'Passkey',
+  'ضيف مفتاح مرور': 'Add a passkey', 'اتضاف مفتاح المرور': 'Passkey added', 'مفيش مفاتيح مرور لسه': 'No passkeys yet',
+  'امسح مفتاح المرور؟': 'Delete this passkey?', 'امسح مفتاح المرور': 'Delete passkey',
+  'ضيف مفتاح مرور عشان تدخل ببصمة الإيد المرة الجاية': 'Add a passkey to sign in with Face ID next time', 'مش دلوقتي': 'Not now',
+  'مفاتيح المرور مش متفعّلة للحساب ده': 'Passkeys are not enabled for this account',
+  'الجهاز ده مسجّل عليه مفتاح مرور للحساب ده': 'This device already has a passkey for this account',
+  'مفيش مفتاح مرور للحساب ده — سجّل الدخول بطريقة تانية': 'No passkey found for this account — sign in another way',
+  'انتهت مهلة مفتاح المرور — حاول تاني': 'Passkey request expired — try again',
+  'مفتاح المرور ما اتأكدش — حاول تاني': "Couldn't verify the passkey — try again",
+  'مفاتيح المرور كتير — امسح واحد قديم': 'Too many passkeys — delete an old one',
   'شدة الفلتر': 'Filter intensity', 'تطبيق على الكل': 'Apply to all', 'اختار فيديو': 'Pick a video', 'قص': 'Split', 'نص': 'Text', 'تم': 'Done', 'نبض': 'Pulse', 'عرض': 'Offer', 'حذف': 'Delete', 'سهم': 'Arrow', 'ليل': 'Night', 'صوت': 'Audio', 'شيل': 'Remove', 'قلب': 'Heart', 'صور': 'Photos', 'مسح': 'Wipe', 'مثال': 'Example', 'نجمة': 'Star', 'صورة': 'Photo', 'حيوي': 'Vivid', 'ريلز': 'Reels', 'مربع': 'Square', 'مرآة': 'Mirror', 'بدون': 'None', 'وميض': 'Flash', 'بوست': 'Post', 'كلام': 'Speech', 'جديد': 'New', 'دافي': 'Warm', 'بارد': 'Cool', 'فلتر': 'Filter', 'طبقة': 'Overlay', 'تصدير': 'Export', 'إضافة': 'Add', 'الصوت': 'Volume', 'دوران': 'Spin', 'مشروع': 'Project', 'حركات': 'Animations', 'مختار': 'selected', 'اتحذف': 'Deleted', 'إغلاق': 'Close', 'تراجع': 'Undo', 'اتضاف': 'Added', 'تشغيل': 'Play', 'ماكتو': 'Maqto', 'تثبيت': 'Stabilize', 'تلاشي': 'Fade', 'فلاتر': 'Filters', 'اتطبق': 'Applied', 'تكبير': 'Zoom', 'شورتس': 'Shorts', 'فيديو': 'Video', 'إعادة': 'Redo', 'سينما': 'Cinema', 'دايرة': 'Circle', 'إيقاف': 'Pause', 'إلغاء': 'Cancel', 'الوقت': 'Time', 'هادية': 'Calm', 'تعديل': 'Edit', 'بيانو': 'Piano', 'تكرار': 'Duplicate', 'تنقية': 'Clean up', 'اتعمل': 'Created', 'إضاءة': 'Glow', 'هيفتح': 'Opens', 'واتساب': 'WhatsApp', 'اهتزاز': 'Shake', 'مؤثرات': 'SFX', 'فيسبوك': 'Facebook', 'المقاس': 'Ratio', 'انزلاق': 'Slide', 'المزيد': 'More', 'انتقال': 'Transition', 'ضبابية': 'Blur', 'حماسية': 'Upbeat', 'السرعة': 'Speed', 'يوتيوب': 'YouTube', 'عاطفية': 'Emotional', 'موسيقى': 'Music', 'الخلفية': 'Background', 'موبايلك': 'Your phone', 'استبدال': 'Replace', 'تأثيرات': 'Effects', 'خصم 30%': '30% off', 'تيك توك': 'TikTok', 'ستيكرات': 'Stickers', 'مشاريعي': 'My projects', 'إضافة نص': 'Add text', 'اتقص عند': 'Split at', 'انتقالات': 'Transitions', 'شارك على': 'Share to', 'إنستجرام': 'Instagram', 'فيديوهات': 'Videos', 'على الكل': 'on all', 'بالفيديو': 'with the video', 'النهارده': 'Today', 'إضافة صوت': 'Add audio', 'زووم بطيء': 'Slow zoom', 'حبوب فيلم': 'Film grain', 'من ملفاتك': 'From your files', 'تسجيل صوت': 'Record voice', 'فيلم قديم': 'Old film', 'لايف فوتو': 'Live Photos', 'أهلا بيكم': 'Welcome', 'إذن الصور': 'Photo access', 'فيديو جديد': 'New video', 'بنجهز الفيديو…': 'Preparing video…', 'مقدرناش نفتح الفيديو: ': "Couldn't open video: ", 'الفيديو ماجهزش في الوقت المناسب': 'Video was not ready in time', 'تعذر تحميل الفيديو': 'Could not load video', 'الصورة ماجهزتش في الوقت المناسب': 'Photo was not ready in time', 'تعذر قراءة الصورة': 'Could not read photo', 'اتعدل النص': 'Text updated', 'إيقاع سريع': 'Fast beat', 'اتضاف النص': 'Text added', 'أبيض وأسود': 'Black & white', 'حركة بطيئة': 'Slow-mo', 'تسجيل صوتك': 'Record your voice', 'مشروع جديد': 'New project', 'إضافة كليب': 'Add clip', 'اتعمل نسخة': 'Duplicated', 'عدم السماح': "Don't allow", 'تعديل النص': 'Edit text', 'ملء الشاشة': 'Full screen', 'تعليق صوتي': 'Voiceover', 'حفظ والخروج': 'Save and exit', 'نصوص متحركة': 'Animated text', 'دخول من تحت': 'Slide in', 'دخول بتكبير': 'Zoom in', 'فصل الأصوات': 'Separate sounds', 'إعلان المحل': 'Shop ad', 'خطوات سريعة': 'Quick actions', 'رحلة الساحل': 'Beach trip', 'خروج بتلاشي': 'Fade out', 'اتضاف تأثير': 'Added effect', 'تنقية الصوت': 'Clean audio', 'آخر مشاريعك': 'Recent projects', 'مستوى الصوت': 'Volume', 'أدوات ماكتو': 'Maqto tools', 'كابشن تلقائي': 'Auto captions', 'فلاتر وألوان': 'Filters & color', 'الكليب اتثبت': 'Clip stabilized', 'موسيقى هادية': 'Calm music', 'رجوع للأدوات': 'Back to tools', 'تغيير المقاس': 'Change ratio', 'اتضاف الستيكر': 'Sticker added', 'تثبيت الفيديو': 'Stabilize video', 'دوس في أي حتة': 'Tap anywhere', 'اتلغى التصدير': 'Export canceled', 'في مسار لوحده': 'on its own lane', 'إزالة الخلفية': 'Remove background', 'رجوع للمونتاج': 'Back to editing', 'اكتب النص هنا': 'Type your text', 'المنطقة الآمنة': 'Safe zone', 'بنصدّر الفيديو': 'Exporting video', 'اتشال الانتقال': 'Transition removed', 'ضيف كليب الأول': 'Add a clip first', 'ماكتو للموبايل': 'Maqto mobile', 'تيك توك · ريلز': 'TikTok · Reels', 'معاينة الفيديو': 'Video preview', 'أو صوت من فيديو': 'or audio from a video', 'مفيش مشاريع لسه': 'No projects yet', 'حركة بطيئة ناعمة': 'Smooth slow-mo', 'اتنقل لمسار تاني': 'Moved to another lane', 'اختيار صور معينة': 'Select photos', 'اتحفظ في مشاريعك': 'Saved to your projects', 'النهارده هنوريكم': "Today we'll show you", 'أحسن عروض الموسم': "The season's best deals", 'بعد الكليب الحالي': 'after the current clip', 'اتغير مكان الكليب': 'Clip moved', 'اتحفظ على موبايلك': 'Saved to your phone', 'خروج من ملء الشاشة': 'Exit full screen', 'رجع للمسار الرئيسي': 'Back on the main track', 'الحقوا قبل ما تخلص': 'Hurry before it ends', 'هيتحطوا بالترتيب ده': 'added in this order', 'مونتاجك كله في إيدك': 'Your whole edit in your hand', 'بقى طبقة فوق الفيديو': 'Now an overlay on the video', 'اعمل كابشن من الكلام': 'Make captions from speech', 'تطبيق على كل الكليبات': 'Apply to all clips', 'كابشن على التايم لاين': 'captions on the timeline', 'كلام · موسيقى · مؤثرات': 'Speech · Music · SFX', 'صباعين على التايم لاين': 'Two fingers on the timeline', 'سجّل تعليق على الفيديو': 'Record a voiceover', 'اسحب الأدوات يمين وشمال': 'Swipe the tools sideways', 'بنفصل الصوت لـ 3 مسارات': 'Splitting audio into 3 tracks', 'الضوضاء اتشالت من الصوت': 'Noise removed', 'اتشالت الخلفية من الكليب': 'Background removed', 'السماح بالوصول لكل الصور': 'Allow access to all photos', 'اتضافت كطبقة فوق الفيديو': 'Added as an overlay', 'سمحت لماكتو بصور معينة بس': 'Maqto sees selected photos only', 'دلوقتي ماكتو شايف كل الصور': 'Maqto can now see all photos', 'افتحهم تكبّر، قفّلهم تصغّر': 'Spread to zoom in, pinch to zoom out', 'خلي ماكتو مفتوح لحد ما يخلص': 'Keep Maqto open until it finishes', 'دوس مطوّل على أي كليب واسحبه': 'Press and hold any clip, then drag', 'الخلفية: لون، ضبابية، أو صورة': 'Background: color, blur or image', 'المنطقة الآمنة للسوشيال ميديا': 'Social media safe zone', 'اتفصل لـ 3 مسارات تحت الفيديو': 'Split into 3 tracks under the video', 'حط الخط الأبيض جوه الكليب الأول': 'Put the white line inside the clip first', 'اختار فيديوهات أو صور من موبايلك': 'Pick videos or photos from your phone', 'ماكتو عايز يوصل لصورك وفيديوهاتك': 'Maqto wants to access your photos and videos', 'محتاج كليبين عشان تحط انتقال بينهم': 'You need two clips to add a transition', 'خلي النص والوش بعيد عن المناطق الحمرا': 'Keep text and faces out of the red areas', 'اختار الفيديو الأول وبعدين نطبق الأداة': "Pick a video first, then we'll apply the tool", 'لازم تسمح لماكتو بالصور عشان تختار فيديو': 'Allow photo access to pick a video', 'مشاريعك بتتحفظ هنا على موبايلك أول ما تبدأ': 'Your projects are saved here on your phone', 'بيشتغل على موبايلك من غير نت · عربي وإنجليزي': 'Runs on your phone offline · Arabic and English', 'شوف فين أزرار تيك توك وريلز هتغطي على الفيديو': 'See where TikTok and Reels buttons cover your video', 'دوس على الفيديوهات والصور اللي عايزها بالترتيب': 'Tap the videos and photos you want, in order', 'فيه أدوات جديدة زي الكابشن التلقائي وفصل الأصوات': 'New tools like auto captions and sound separation', 'كابشن تلقائي، فصل أصوات، انتقالات وفلاتر. مجانًا ومفتوح المصدر': 'Auto captions, sound separation, transitions and filters. Free and open source', 'حرّكه في الوقت، أو طلّعه لفوق يبقى طبقة فوق الفيديو في مسار لوحده': 'Move it in time, or lift it up to make an overlay on its own lane', 'عشان تختار اللي هتعمل عليه مونتاج. ماكتو مش بيرفع حاجة، كله بيفضل على موبايلك': 'So you can pick what to edit. Maqto uploads nothing; everything stays on your phone', 'من': 'of', 'حرّك المؤشر': 'Move the playhead', 'المغناطيس': 'Magnet', 'اللزق': 'Snapping', 'علامة': 'Marker', 'شيل اللي قبل': 'Delete left', 'شيل اللي بعد': 'Delete right', 'قص الإطار': 'Crop', 'لف': 'Rotate', 'تجميد': 'Freeze', 'تسجيل صوت': 'Record voice', 'بيسجل… اتضاف تعليق صوتي': 'Recording… voiceover added', 'اتشال اللي قبل الخط': 'Deleted left of the line', 'اتشال اللي بعد الخط': 'Deleted right of the line', 'رجع الإطار كامل': 'Full frame again', 'اتقلب زي المراية': 'Mirrored', 'اتلف': 'Rotated', 'اتجمد الكادر ثانيتين': 'Frame frozen for 2 s', 'اتشالت العلامة': 'Marker removed', 'اتحطت علامة عند': 'Marker at', 'المغناطيس شغال: المسارات بتقفل الفراغات': 'Magnet on: lanes close up gaps', 'المغناطيس مقفول': 'Magnet off', 'اللزق شغال: الكليب بيلزق في الأطراف والخط': 'Snapping on: clips stick to edges and the line', 'اللزق مقفول': 'Snapping off', 'الجودة': 'Quality', 'الفريمات في الثانية': 'Frames per second', 'تصدير سريع بمعالج الموبايل': "Fast export on the phone's chip", 'تصدير عادي: بياخد نفس مدة الفيديو': 'Standard export: takes as long as the video', '4K مش مدعوم على الموبايل ده': '4K is not supported on this phone', 'تمسح المشروع ده؟': 'Delete this project?', 'المشروع هيتمسح ومش هيرجع.': 'The project will be deleted for good.', 'امسح كمان الفيديوهات المحفوظة للمشروع ده': 'Also delete the videos saved for this project', 'بيوفر مساحة على موبايلك. الفيديوهات الأصلية في الصور مش هتتمسح.': 'Frees space on your phone. The originals in Photos stay.', 'امسح': 'Delete', 'اتمسح المشروع': 'Project deleted', 'حذف المشروع': 'Delete project', 'مقدرناش نحفظ الملف في المشروع': "Couldn't save the file to the project", 'متحفظش في الصور، شاركه من هنا': 'Not saved to Photos, share it from here', 'التصدير فشل: ': 'Export failed: ', 'المشاركة مش متاحة هنا، الفيديو في الصور': 'Sharing is not available here, the video is in Photos', 'كابشن بالعربي': 'Arabic captions', 'من كلام الفيديو، على التايم لاين': 'From the speech, on the timeline', 'مالقيناش كلام في الفيديو': 'No speech found in the video', 'اسمح لماكتو بالتعرف على الكلام من الإعدادات': 'Allow Maqto speech recognition in Settings', 'الفيديو مفيهوش صوت': 'The video has no sound', 'تحميل موديل الكلام وقف، اتأكد من النت وجرب تاني': 'The speech model download stopped. Check your internet and try again', 'التعرف على الكلام مش متاح دلوقتي، جرب تاني': 'Speech recognition is not available now, try again', 'الكابشن فشل: ': 'Captions failed: ', 'اختار كليب فيه صوت': 'Pick a clip with sound', 'رجع الصوت الأصلي': 'Original sound back', 'بننضف الصوت…': 'Cleaning the sound…', 'الكليب ده مفيهوش صوت': 'This clip has no sound', 'التنقية فشلت: ': 'Cleanup failed: ', 'كتم': 'Mute', 'إخفاء': 'Hide', 'إظهار': 'Show', 'شغّل الصوت': 'Unmute', 'اتكتم الصوت': 'Muted', 'رجع الصوت': 'Sound on', 'اتخفى من الفيديو': 'Hidden from the video', 'ظهر تاني': 'Visible again', 'الفصل فشل: ': 'Separation failed: ', 'بننزل موديل فصل الأصوات (7 ميجا) مرة واحدة': 'Downloading the separation model (7 MB), once', 'بنفصل الصوت لـ 3 مسارات': 'Splitting the sound into 3 tracks', 'تسجيل صوت': 'Record voice', 'ابدأ التسجيل': 'Start recording', 'وقف التسجيل': 'Stop recording', 'الفيديو هيشتغل وانت بتتكلم': 'The video plays while you talk', 'التسجيل قصير أوي': 'Recording too short', 'اسمح لماكتو بالمايك من الإعدادات': 'Allow Maqto to use the mic in Settings', 'الخلفية': 'Background', 'رجّع الخلفية': 'Restore background', 'رجعت الخلفية': 'Background restored', 'بنشيل الخلفية من الكليب': 'Removing the background', 'على موبايلك، من غير نت': 'On your phone, offline', 'إزالة الخلفية فشلت: ': 'Background removal failed: ', 'بننزل موديل إزالة الخلفية (5 ميجا) مرة واحدة': 'Downloading the background model (5 MB), once', 'اختار فيديو أو صورة': 'Pick a video or photo', 'إلغاء التثبيت': 'Undo stabilize', 'رجع زي ما كان': 'Back to the original', 'اختار فيديو': 'Pick a video', 'بنثبت الكليب': 'Stabilizing the clip', 'التثبيت فشل: ': 'Stabilize failed: ', 'إلغاء البطيء': 'Undo slow-mo', 'أبطأ مرتين': '2x slower', 'أبطأ 4 مرات': '4x slower', 'الحركة البطيئة فشلت: ': 'Slow-mo failed: ', 'بقى بطيء وناعم': 'Now smooth and slow', 'الموبايل ده مش بيدعم ده': 'This phone does not support this', 'ملء الكادر': 'Fill frame', 'أسود': 'Black', 'أبيض': 'White', 'تيل': 'Teal', 'أصفر': 'Yellow', 'أحمر': 'Red', 'كحلي': 'Navy', 'بننزل موديل الكلام (550 ميجا) مرة واحدة، بعدها بيشتغل من غير نت': 'Downloading the speech model (550 MB) once, then it works offline', 'بنسمع الكلام ونكتبه…': 'Listening and writing…', 'اتضاف تأثير ': 'Added effect ', 'دوّر': 'Search', 'أشكال': 'Shapes', 'أيقونات': 'Icons', 'مكتبة الأنماط': 'Style library', 'اللون': 'Color', 'الخط والحجم': 'Font and size', 'دخول': 'In', 'خروج': 'Out', 'مستمر': 'Loop', 'بسيط': 'Clean', 'حدود': 'Outline', 'ظل': 'Shadow', 'توهج': 'Glow', 'ألوان': 'Color', 'تدرج': 'Gradient', 'صندوق': 'Box', 'اجتماعي': 'Social', 'عربي': 'Arabic'
 };
 const AR_RE = /[؀-ۿ]/;

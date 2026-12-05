@@ -79,9 +79,26 @@ async fn web_auth(app: AppHandle, url: String, scheme: String) -> Result<String,
     { let _ = (app, url, scheme); Err("unsupported".into()) }
 }
 
+#[tauri::command]
+async fn passkey_register(app: AppHandle, options: Value) -> Result<Value, String> {
+    #[cfg(target_os = "ios")]
+    { ios_auth::passkey_register(app, options).await }
+    #[cfg(not(target_os = "ios"))]
+    { let _ = (app, options); Err("unsupported".into()) }
+}
+
+#[tauri::command]
+async fn passkey_assert(app: AppHandle, options: Value) -> Result<Value, String> {
+    #[cfg(target_os = "ios")]
+    { ios_auth::passkey_assert(app, options).await }
+    #[cfg(not(target_os = "ios"))]
+    { let _ = (app, options); Err("unsupported".into()) }
+}
+
 #[cfg(target_os = "ios")]
 mod ios_auth {
-    use super::AppleCred;
+    use super::{AppleCred, Value};
+    use serde_json::json;
     use block2::RcBlock;
     use objc2::define_class;
     use objc2::rc::Retained;
@@ -89,10 +106,53 @@ mod ios_auth {
     use objc2::{msg_send, AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
     use objc2_authentication_services::*;
     use objc2_foundation::{NSArray, NSError, NSString, NSURL};
+    use objc2_foundation::NSData;
     use objc2_ui_kit::{UIApplication, UIWindow, UIWindowScene};
     use std::sync::mpsc;
     use std::{cell::RefCell, collections::HashMap};
     use tauri::AppHandle;
+
+    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+    fn b64u(bytes: &[u8]) -> String {
+        let mut out = String::with_capacity((bytes.len() * 4 + 2) / 3);
+        for chunk in bytes.chunks(3) {
+            let n = ((chunk[0] as u32) << 16)
+                | ((chunk.get(1).copied().unwrap_or(0) as u32) << 8)
+                | chunk.get(2).copied().unwrap_or(0) as u32;
+            out.push(B64[((n >> 18) & 63) as usize] as char);
+            out.push(B64[((n >> 12) & 63) as usize] as char);
+            if chunk.len() > 1 { out.push(B64[((n >> 6) & 63) as usize] as char); }
+            if chunk.len() > 2 { out.push(B64[(n & 63) as usize] as char); }
+        }
+        out
+    }
+
+    fn decode_b64(value: &str) -> Result<Vec<u8>, String> {
+        let mut out = Vec::with_capacity(value.len() * 3 / 4);
+        let mut acc = 0u32;
+        let mut bits = 0;
+        for byte in value.bytes().filter(|b| *b != b'=') {
+            let digit = match byte {
+                b'A'..=b'Z' => byte - b'A', b'a'..=b'z' => byte - b'a' + 26,
+                b'0'..=b'9' => byte - b'0' + 52, b'-' | b'+' => 62, b'_' | b'/' => 63,
+                _ => return Err("invalid base64 credential field".into()),
+            };
+            acc = (acc << 6) | digit as u32;
+            bits += 6;
+            if bits >= 8 { bits -= 8; out.push((acc >> bits) as u8); }
+        }
+        if bits >= 6 || (bits > 0 && (acc & ((1 << bits) - 1)) != 0) {
+            return Err("invalid base64 credential field".into());
+        }
+        Ok(out)
+    }
+
+    fn field<'a>(value: &'a serde_json::Value, name: &str) -> Result<&'a str, String> {
+        value.get(name).and_then(serde_json::Value::as_str).ok_or_else(|| format!("missing {name}"))
+    }
+
+    fn data(bytes: &[u8]) -> Retained<NSData> { NSData::with_bytes(bytes) }
 
     /// Window the Apple / web-auth sheets anchor to: a foreground scene's key
     /// window first, then any scene window, then any application window.
@@ -116,6 +176,153 @@ mod ios_auth {
     struct SignInIvars {
         tx: std::sync::Mutex<Option<mpsc::Sender<Result<AppleCred, String>>>>,
         controller: std::sync::Mutex<Option<Retained<ASAuthorizationController>>>,
+    }
+
+    struct PasskeyIvars {
+        tx: std::sync::Mutex<Option<mpsc::Sender<Result<Value, String>>>>,
+        controller: std::sync::Mutex<Option<Retained<ASAuthorizationController>>>,
+    }
+
+    thread_local! {
+        static PASSKEY_DELEGATES: RefCell<HashMap<usize, Retained<PasskeyDelegate>>> = RefCell::new(HashMap::new());
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "MaqtoPasskeyDelegate"]
+        #[ivars = PasskeyIvars]
+        struct PasskeyDelegate;
+
+        unsafe impl NSObjectProtocol for PasskeyDelegate {}
+
+        unsafe impl ASAuthorizationControllerDelegate for PasskeyDelegate {
+            #[unsafe(method(authorizationController:didCompleteWithAuthorization:))]
+            fn _did_complete(&self, _controller: &ASAuthorizationController, authorization: &ASAuthorization) {
+                let result = unsafe { passkey_credential(authorization) };
+                finish_passkey(self.ivars(), result);
+                release_passkey_delegate(self);
+            }
+
+            #[unsafe(method(authorizationController:didCompleteWithError:))]
+            fn _did_fail(&self, _controller: &ASAuthorizationController, error: &NSError) {
+                let result = if error.code() == ASAuthorizationError::Canceled.0 { Err("cancelled".into()) }
+                    else { Err(format!("passkey error {}: {}", error.code(), error.localizedDescription())) };
+                finish_passkey(self.ivars(), result);
+                release_passkey_delegate(self);
+            }
+        }
+
+        unsafe impl ASAuthorizationControllerPresentationContextProviding for PasskeyDelegate {
+            #[unsafe(method(presentationAnchorForAuthorizationController:))]
+            fn _anchor(&self, _controller: &ASAuthorizationController) -> *mut UIWindow {
+                let window = key_window().unwrap_or_else(|| unsafe { UIWindow::new(MainThreadMarker::new_unchecked()) });
+                Retained::autorelease_return(window)
+            }
+        }
+    );
+
+    fn finish_passkey(ivars: &PasskeyIvars, result: Result<Value, String>) {
+        if let Ok(mut slot) = ivars.tx.lock() { if let Some(tx) = slot.take() { let _ = tx.send(result); } }
+    }
+
+    fn release_passkey_delegate(delegate: &PasskeyDelegate) {
+        let Some(_keep_alive) = (unsafe { Retained::retain(delegate as *const PasskeyDelegate as *mut PasskeyDelegate) }) else { return };
+        if let Ok(mut slot) = delegate.ivars().controller.lock() { slot.take(); }
+        let key = delegate as *const PasskeyDelegate as usize;
+        PASSKEY_DELEGATES.with(|delegates| { delegates.borrow_mut().remove(&key); });
+    }
+
+    unsafe fn passkey_credential(authorization: &ASAuthorization) -> Result<Value, String> {
+        let credential = authorization.credential();
+        if let Ok(reg) = credential.clone().downcast::<ASAuthorizationPlatformPublicKeyCredentialRegistration>() {
+            let id = reg.credentialID();
+            let client = reg.rawClientDataJSON();
+            let attestation = ASAuthorizationPublicKeyCredentialRegistration::rawAttestationObject(&*reg)
+                .ok_or_else(|| "missing attestation object".to_string())?;
+            let id = b64u(&id.to_vec());
+            return Ok(json!({"id":id,"rawId":id,"type":"public-key","authenticatorAttachment":"platform","clientExtensionResults":{},"response":{"clientDataJSON":b64u(&client.to_vec()),"attestationObject":b64u(&attestation.to_vec()),"transports":["internal","hybrid"]}}));
+        }
+        let assertion = credential.downcast::<ASAuthorizationPlatformPublicKeyCredentialAssertion>()
+            .map_err(|_| "unsupported passkey credential".to_string())?;
+        let id = assertion.credentialID();
+        let client = assertion.rawClientDataJSON();
+        let auth_data = ASAuthorizationPublicKeyCredentialAssertion::rawAuthenticatorData(&*assertion);
+        let signature = ASAuthorizationPublicKeyCredentialAssertion::signature(&*assertion);
+        let user = ASAuthorizationPublicKeyCredentialAssertion::userID(&*assertion);
+        let id = b64u(&id.to_vec());
+        let user_handle = if user.is_empty() { Value::Null } else { json!(b64u(&user.to_vec())) };
+        Ok(json!({"id":id,"rawId":id,"type":"public-key","authenticatorAttachment":"platform","clientExtensionResults":{},"response":{"clientDataJSON":b64u(&client.to_vec()),"authenticatorData":b64u(&auth_data.to_vec()),"signature":b64u(&signature.to_vec()),"userHandle":user_handle}}))
+    }
+
+    async fn perform_passkey(app: AppHandle, request_ptr: usize) -> Result<Value, String> {
+        let (tx, rx) = mpsc::channel();
+        let panic_tx = tx.clone();
+        app.run_on_main_thread(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            let Some(mtm) = MainThreadMarker::new() else { let _ = tx.send(Err("authentication must run on the main thread".into())); return; };
+            // The request is created before dispatch; transfer its retained pointer
+            // explicitly because objc2 correctly marks Objective-C objects !Send.
+            let request: Retained<ASAuthorizationRequest> = Retained::from_raw(request_ptr as *mut ASAuthorizationRequest)
+                .expect("retained authorization request pointer");
+            let requests = NSArray::from_slice(&[&*request]);
+            let controller = ASAuthorizationController::initWithAuthorizationRequests(ASAuthorizationController::alloc(), &requests);
+            let delegate: Retained<PasskeyDelegate> = msg_send![super(PasskeyDelegate::alloc(mtm).set_ivars(PasskeyIvars { tx: std::sync::Mutex::new(Some(tx)), controller: std::sync::Mutex::new(None) })), init];
+            controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+            controller.setPresentationContextProvider(Some(ProtocolObject::from_ref(&*delegate)));
+            if let Ok(mut slot) = delegate.ivars().controller.lock() { *slot = Some(controller.clone()); }
+            let key = &*delegate as *const PasskeyDelegate as usize;
+            PASSKEY_DELEGATES.with(|delegates| { delegates.borrow_mut().insert(key, delegate); });
+            controller.performRequests();
+            }));
+            if result.is_err() { let _ = panic_tx.send(Err("passkey error: internal".into())); }
+        }).map_err(|e| e.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|e| e.to_string())?).await.map_err(|e| e.to_string())?
+    }
+
+    fn registration_request(options: Value) -> Result<usize, String> {
+        let rp_id = field(options.get("rp").ok_or("missing rp")?, "id")?.to_string();
+        let user = options.get("user").ok_or("missing user")?;
+        let user_name = field(user, "name")?.to_string();
+        let challenge = decode_b64(field(&options, "challenge")?)?;
+        let user_id = decode_b64(field(user, "id")?)?;
+        let provider = unsafe { ASAuthorizationPlatformPublicKeyCredentialProvider::initWithRelyingPartyIdentifier(ASAuthorizationPlatformPublicKeyCredentialProvider::alloc(), &NSString::from_str(&rp_id)) };
+        let request = unsafe { provider.createCredentialRegistrationRequestWithChallenge_name_userID(&data(&challenge), &NSString::from_str(&user_name), &data(&user_id)) };
+        // objc2-authentication-services does not expose the platform request's
+        // iOS 17.4 excludedCredentials setter. Omit it; the server rejects duplicates.
+        drop(provider);
+        let request_ptr = Retained::into_raw(request) as usize;
+        Ok(request_ptr)
+    }
+
+    pub async fn passkey_register(app: AppHandle, options: Value) -> Result<Value, String> {
+        let request_ptr = registration_request(options)?;
+        perform_passkey(app, request_ptr).await
+    }
+
+    fn assertion_request(options: Value) -> Result<usize, String> {
+        let rp_id = field(&options, "rpId")?.to_string();
+        let challenge = decode_b64(field(&options, "challenge")?)?;
+        let provider = unsafe { ASAuthorizationPlatformPublicKeyCredentialProvider::initWithRelyingPartyIdentifier(ASAuthorizationPlatformPublicKeyCredentialProvider::alloc(), &NSString::from_str(&rp_id)) };
+        let request = unsafe { provider.createCredentialAssertionRequestWithChallenge(&data(&challenge)) };
+        if let Some(credentials) = options.get("allowCredentials").and_then(Value::as_array).filter(|items| !items.is_empty()) {
+            let descriptors: Result<Vec<_>, String> = credentials.iter().map(|item| {
+                let bytes = decode_b64(field(item, "id")?)?;
+                Ok(unsafe { ASAuthorizationPlatformPublicKeyCredentialDescriptor::initWithCredentialID(ASAuthorizationPlatformPublicKeyCredentialDescriptor::alloc(), &data(&bytes)) })
+            }).collect();
+            let descriptors = descriptors?;
+            let refs: Vec<&ASAuthorizationPlatformPublicKeyCredentialDescriptor> = descriptors.iter().map(|d| &**d).collect();
+            let array = NSArray::from_slice(&refs);
+            unsafe { request.setAllowedCredentials(&array); }
+        }
+        drop(provider);
+        let request_ptr = Retained::into_raw(request) as usize;
+        Ok(request_ptr)
+    }
+
+    pub async fn passkey_assert(app: AppHandle, options: Value) -> Result<Value, String> {
+        let request_ptr = assertion_request(options)?;
+        perform_passkey(app, request_ptr).await
     }
 
     // ASAuthorizationController's delegate reference is weak. Hold the
@@ -254,9 +461,9 @@ mod ios_auth {
                 if let Ok(mut slot) = delegate.ivars().controller.lock() {
                     *slot = Some(controller.clone());
                 }
-                controller.performRequests();
                 let key = &*delegate as *const SignInDelegate as usize;
                 SIGN_IN_DELEGATES.with(|delegates| { delegates.borrow_mut().insert(key, delegate); });
+                controller.performRequests();
             }));
             if result.is_err() { /* Keep panics from crossing the UI callback boundary. */ }
         }).map_err(|e| e.to_string())?;
@@ -1967,7 +2174,7 @@ pub fn run() {
             piper::piper_ready, piper::piper_download, piper::piper_remove, piper::piper_cancel, piper::piper_synthesize,
             voice_clean::voice_clean_ready, voice_clean::voice_clean_download, voice_clean::voice_clean_remove, voice_clean::voice_clean_cancel,
             probe, save_project, save_chapters, save_srt, save_png, save_timeline, read_timeline, open_project, recovery_path, work_begin, work_end, write_frame, export_run, loudness_measure, audio_fx, sync_multicam, speech_regions, stabilize::video_stab, stabilize::cancel_video_stab, proxy_render, write_work, read_lut, lut_library, lut_add, lut_remove, sfx_library, sfx_import, overlay_library,
-            cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, bg_export_begin, bg_export_progress, bg_export_end, speech_to_text, apple_sign_in, web_auth, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw, build_flavor, bookmarks::bookmark_add
+            cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, bg_export_begin, bg_export_progress, bg_export_end, speech_to_text, apple_sign_in, web_auth, passkey_register, passkey_assert, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw, build_flavor, bookmarks::bookmark_add
         ])
         .setup(|app| {
             #[cfg(all(target_os = "macos", feature = "mas"))]
