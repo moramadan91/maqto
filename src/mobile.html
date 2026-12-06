@@ -185,8 +185,8 @@ h3 { font-size: 14px; margin: 22px 2px 10px; color: var(--dim); font-weight: 700
 .etop { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
 .etop .nm { flex: 1; min-width: 0; text-align: center; font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage { flex: 1; min-height: 0; position: relative; }
-.frame { position: absolute; top: 4px; bottom: 4px; left: 50%; transform: translateX(-50%); aspect-ratio: var(--ar, 9/16); height: calc(100% - 8px); max-width: calc(100% - 24px); }
-.frame canvas { width: 100%; height: 100%; border-radius: 12px; display: block; background: #000; }
+.frame { position: absolute; inset: 4px 12px; margin: auto; aspect-ratio: var(--ar, 9/16); max-width: 100%; max-height: 100%; }
+.frame canvas { width: 100%; height: 100%; border-radius: 12px; display: block; background: #5b5f66; }
 html { touch-action: pan-x pan-y; } /* preserve panel gestures without page pinch zoom */
 .frame { touch-action: none; }
 .guide { position: absolute; pointer-events: none; background: #ff3d8b; z-index: 3; }
@@ -284,6 +284,17 @@ html { touch-action: pan-x pan-y; } /* preserve panel gestures without page pinc
 .trcats button { padding: 7px 13px; border-radius: 8px; background: var(--glass-hi); white-space: nowrap; font-size: 12px; font-weight: 700; color: var(--dim); }
 .trcats button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .trgrid { max-height: 46vh; overflow-y: auto; }
+/* filters sheet: compact 5-col grid so tabs + hot grid + intensity slider fit on iPhone without scrolling */
+#sheet.fsheet { max-height: 62%; }
+#sheet.fsheet .sh { margin-bottom: 6px; }
+#sheet.fsheet .trcats { padding-bottom: 6px; }
+#sheet.fsheet .trcats button { padding: 5px 10px; font-size: 11.5px; }
+#sheet.fsheet .opts4 { grid-template-columns: repeat(5, 1fr); gap: 6px; }
+#sheet.fsheet .opts4 button { font-size: 11px; padding: 3px 0; gap: 3px; }
+#sheet.fsheet .opts4 button .sw { border-width: 1.5px; border-radius: 6px; }
+#sheet.fsheet .trgrid { max-height: 44vh; overflow-y: auto; }
+#sheet.fsheet .fslide { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; background: var(--popup); padding: 8px 2px 2px; font-size: 12px; font-weight: 700; color: var(--dim); }
+#sheet.fsheet .fslide input[type=range] { flex: 1; accent-color: var(--accent); }
 .txfamilies,.txstyles,.txcolors,.txfonts,.txanims { display:flex; gap:8px; overflow-x:auto; direction:ltr; scrollbar-width:none; padding:2px 0 9px; }
 .txfamilies button,.txanims button { flex:none; background:var(--glass-hi); border:1px solid var(--stroke); border-radius:8px; padding:7px 12px; font-size:16px; }
 .txfamilies button[aria-pressed=true],.txanims button[aria-pressed=true] { background:var(--accent); color:var(--accent-ink); }
@@ -1117,13 +1128,13 @@ function tool(k) {
 /* sheets */
 function sheet(title, html, ok) {
   sheetRun++;
-  $('#sheet').classList.remove('txsheet');
+  $('#sheet').classList.remove('txsheet'); $('#sheet').classList.remove('fsheet');
   $('#shT').textContent = title; $('#shB').innerHTML = html; $('#sheet').hidden = false;
   $('#shOk').onclick = () => { if (ok) ok(); closeSheet(); };
 }
 let transCancel = null, sheetRun = 0;
 function resetSheet(run) { if (run !== sheetRun) return; $('#shB').querySelectorAll('button').forEach(b => b.disabled = false); $('#shB').querySelectorAll('.prog').forEach(b => b.hidden = true); }
-function closeSheet() { if (transCancel) { transCancel(); transCancel = null; } $('#sheet').hidden = true; $('#sheet').classList.remove('txsheet'); }
+function closeSheet() { if (transCancel) { transCancel(); transCancel = null; } $('#sheet').hidden = true; $('#sheet').classList.remove('txsheet'); $('#sheet').classList.remove('fsheet'); }
 // draft lives outside the sheet DOM: fontSheet() replaces the sheet body, then re-opens textSheet(draft) so text/style/size/color survive
 function textSheet(edit, prev) {
   const draft = prev || { edit: edit || null, text: edit ? edit.name : '', style: edit?.style ? { ...edit.style } : null };
@@ -1395,7 +1406,7 @@ function snapFrame(raw) { // raw: frame without the project filter, so filter ca
 function cardsDraw(box, src, one) { // one(id) -> [L, F]; a few cards per frame so the sheet opens at once
   const L = [...box.querySelectorAll('canvas[data-id]')]; let k = 0;
   const step = () => { if (!box.isConnected) return; for (const e = k + 8; k < Math.min(e, L.length); k++) { const c = L[k], [lu, F] = one(c.dataset.id); c.width = src.width; c.height = src.height;
-    try { c.getContext('2d').drawImage(FXGL ? FXGL(src, [0, 0, src.width, src.height], src.width, src.height, lu, F, .4) : src, 0, 0); } catch {} }
+    try { c.getContext('2d').drawImage(FXGL ? FXGL(src, [0, 0, src.width, src.height], src.width, src.height, lu, F, .4) : src, 0, 0); } catch { try { c.getContext('2d').drawImage(src, 0, 0); } catch {} } }
     if (k < L.length) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
@@ -1419,7 +1430,8 @@ function filterSheet(target = null) {
       else if (id) { const v = target || P.items.find(i => i.lane === 'v' && t >= i.start && t < i.start + dur(i)), start = v ? v.start : t, span = v ? dur(v) : 3; snap(); existing = { id: uid++, lane: freeLane('e', start, span), kind: 'filter', filter: id, amount: 1, name: 'فلتر', start, base: span, speed: 1 }; P.items.push(existing); toast('اتضاف فلتر ' + flName(id)); }
       render(); // render() ends in draw(), so the preview updates live with every tap
     });
-  const range = document.createElement('label'); range.innerHTML = `${lang === 'en' ? 'Intensity' : 'شدة الفلتر'} <input type="range" min="0" max="1" step="0.01" value="${existing?.amount ?? 1}">`;
+  $('#sheet').classList.add('fsheet'); // compact 5-col layout + sticky intensity slider
+  const range = document.createElement('label'); range.className = 'fslide'; range.innerHTML = `${lang === 'en' ? 'Intensity' : 'شدة الفلتر'} <input type="range" min="0" max="1" step="0.01" value="${existing?.amount ?? 1}" aria-label="${lang === 'en' ? 'Intensity' : 'شدة الفلتر'}">`;
   $('#shB').append(range); const intensity=range.querySelector('input'); let intensitySnapped=false; intensity.onpointerdown=()=>{if(existing&&!intensitySnapped){snap();intensitySnapped=true;}}; intensity.oninput = e => { if (existing) { if(!intensitySnapped){snap();intensitySnapped=true;} existing.amount = +e.target.value; draw(); saveProjects(); } };
 }
 function fxSheet(k) {
@@ -1447,8 +1459,8 @@ function bgSheet() { // the main video fits inside the frame, the space around i
   $('#shB').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; const v = b.dataset.v; snap(); P.bg = !v ? null : v === 'blur' ? { m: 'blur' } : { m: 'color', c: v }; $('#shB').querySelectorAll('[data-v]').forEach(x => x.setAttribute('aria-pressed', x === b)); render(); };
 }
 function ratioSheet() {
-  const L = [['9/16', '9:16', 'تيك توك · ريلز'], ['1/1', '1:1', 'مربع'], ['4/5', '4:5', 'بوست'], ['16/9', '16:9', 'يوتيوب']]; capsP = null;
-  sheet('المقاس', `<div class="opts4">${L.map(([v, n, s]) => `<button aria-pressed="${P.ar === v}" data-v="${v}"><span class="sw"><span style="aspect-ratio:${v};height:${v === '16/9' ? 34 : 48}%;border:2px solid currentColor;border-radius:4px"></span></span>${n}<small style="color:var(--dim);font-size:10px">${s}</small></button>`).join('')}</div>`);
+  const L = [['9/16', '9:16', 'تيك توك · ريلز'], ['1/1', '1:1', 'مربع'], ['4/5', '4:5', 'بوست'], ['16/9', '16:9', 'يوتيوب']], W = { '9/16': 30, '1/1': 46, '4/5': 40, '16/9': 64 }; capsP = null;
+  sheet('المقاس', `<div class="opts4">${L.map(([v, n, s]) => `<button aria-pressed="${P.ar === v}" data-v="${v}"><span class="sw"><span style="display:block;aspect-ratio:${v};width:${W[v]}%;max-width:44px;max-height:44px;border:2px solid currentColor;border-radius:4px"></span></span>${n}<small style="color:var(--dim);font-size:10px">${s}</small></button>`).join('')}</div>`);
   $('#shB').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; P.ar = b.dataset.v; saveProjects(); capsP = null; $('#frame').style.setProperty('--ar', P.ar); fitCanvas(); $('#shB').querySelectorAll('[data-v]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
 }
 function cutoutRun(target = null) {
@@ -1659,6 +1671,7 @@ $('#cSafe').onclick = () => {
 
 /* ---------- preview drawing ---------- */
 const cv = $('#cv'), cx = cv.getContext('2d'), cv2 = $('#cv2'), cx2 = cv2.getContext('2d');
+const isPreview = x => x === cx || x === cx2; // editor preview only: export canvases keep black / the project bg
 let cvRect = cv.getBoundingClientRect();
 function fitCanvas() { cvRect = cv.getBoundingClientRect(); const d = Math.min(devicePixelRatio || 1, 2); for (const c of [cv, cv2]) { const r = c.getBoundingClientRect(); if (r.width) { c.width = Math.round(r.width * d); c.height = Math.round(r.height * d); } } draw(); }
 // desktop filters (3D LUT) and effects in one GPU pass over a box of a canvas: run(src, [sx,sy,sw,sh], ow, oh, L, F, ft) -> its canvas
@@ -1882,7 +1895,7 @@ function sceneRaw(x, W, H, v, lt) {
     const rect = (q, w = W, h = H) => { const z = sb ? sb.z : 1, a = sw * q * z, b = sh * q * z; return [(w - a) / 2 + (sb ? sb.x * a : 0), (h - b) / 2 + (sb ? sb.y * b : 0), a, b]; };
     const bg = v.lane === 'v' && P.bg, put = (g, q, w = W, h = H) => src && src(g, ...rect(q, w, h));
     const mk = v.cut && src && maskAt(v, at);
-    if (!(mk && v.lane !== 'v')) { x.fillStyle = bg && bg.m === 'color' ? bg.c : '#000'; x.fillRect(0, 0, W, H); } // a cut-out overlay shows the video under it
+    if (!(mk && v.lane !== 'v')) { x.fillStyle = bg && bg.m === 'color' ? bg.c : isPreview(x) ? '#5b5f66' : '#000'; x.fillRect(0, 0, W, H); } // a cut-out overlay shows the video under it
     if (bg && bg.m === 'blur' && src) { // WebKit ignores ctx.filter: shrink to a few pixels and stretch back, that is the blur
       const b = BLC || (BLC = document.createElement('canvas')), w = 36, h = Math.max(1, Math.round(36 * H / W)); b.width = w; b.height = h;
       put(b.getContext('2d'), k * w / W, w, h); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; x.drawImage(b, 0, 0, W, H);
@@ -1938,7 +1951,7 @@ function cropWH(i, W, H) { const a = cropA(i); return !a ? [W, H] : a > W / H ? 
 function paint(x, W, H) {
   x.filter = 'none'; x.globalAlpha = 1;
   const vs = P.items.filter(i => i.lane === 'v'), v = vs.find(i => t >= i.start && t < i.start + dur(i)) || (t >= total() - .01 ? vs.at(-1) : null);
-  x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
+  x.fillStyle = isPreview(x) ? '#5b5f66' : '#000'; x.fillRect(0, 0, W, H); // grey canvas in the editor only; export keeps black / the project bg
   const fxa = P.items.filter(i => i.lane[0] === 'e' && t >= i.start && t < i.start + dur(i)), fxi = fxa.filter(i => i.fx && MaqtoShared.fxOf(i)), fx = fxa.filter(i => !i.fx).map(i => i.name), has = n => fx.includes(n); // fxi: desktop effects, drawn on the main video
   x.save();
   if (has('اهتزاز')) x.translate(Math.sin(t * 53) * W * .015, Math.cos(t * 41) * H * .01);
@@ -2469,8 +2482,9 @@ async function saveToPhotos(blob) {
   try { await window.__TAURI_INTERNALS__.invoke('save_to_photos', new Uint8Array(await blob.arrayBuffer())); return true; } catch (e) { console.warn('photos', e); return false; }
 }
 function showDone() {
-  const keep = t; t = Math.min(1, total() / 3); paint(cx, cv.width, cv.height);
-  $('#vthumb').style.backgroundImage = `url(${cv.toDataURL('image/jpeg', .8)})`; t = keep; draw();
+  const keep = t; t = Math.min(1, total() / 3);
+  const pc = document.createElement('canvas'); pc.width = cv.width; pc.height = cv.height; paint(pc.getContext('2d'), pc.width, pc.height);
+  $('#vthumb').style.backgroundImage = `url(${pc.toDataURL('image/jpeg', .8)})`; t = keep; draw();
   P.when = 'النهارده'; go('done');
 }
 $('#share').innerHTML = [['note', 'تيك توك'], ['cam', 'إنستجرام'], ['chat', 'واتساب'], ['people', 'فيسبوك'], ['dots', 'المزيد']].map(([i, n]) => `<button><i class="glass">${ico(i)}</i>${n}</button>`).join('');
