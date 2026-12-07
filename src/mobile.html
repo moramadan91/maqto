@@ -295,6 +295,9 @@ html { touch-action: pan-x pan-y; } /* preserve panel gestures without page pinc
 #sheet.fsheet .trgrid { max-height: 44vh; overflow-y: auto; }
 #sheet.fsheet .fslide { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; background: var(--popup); padding: 8px 2px 2px; font-size: 12px; font-weight: 700; color: var(--dim); }
 #sheet.fsheet .fslide input[type=range] { flex: 1; accent-color: var(--accent); }
+#sheet.fsheet .mslide { display: flex; align-items: center; gap: 8px; padding: 8px 2px 2px; font-size: 12px; font-weight: 700; color: var(--dim); }
+#sheet.fsheet .mslide input[type=range] { flex: 1; accent-color: var(--accent); }
+#sheet.fsheet .mslide b { font-variant-numeric: tabular-nums; min-width: 38px; text-align: end; }
 .txfamilies,.txstyles,.txcolors,.txfonts,.txanims { display:flex; gap:8px; overflow-x:auto; direction:ltr; scrollbar-width:none; padding:2px 0 9px; }
 .txfamilies button,.txanims button { flex:none; background:var(--glass-hi); border:1px solid var(--stroke); border-radius:8px; padding:7px 12px; font-size:16px; }
 .txfamilies button[aria-pressed=true],.txanims button[aria-pressed=true] { background:var(--accent); color:var(--accent-ink); }
@@ -1436,8 +1439,30 @@ function filterSheet(target = null) {
       render(); // render() ends in draw(), so the preview updates live with every tap
     });
   $('#sheet').classList.add('fsheet'); // compact 5-col layout + sticky intensity slider
+  const mc = target && target.kind !== 'filter' ? target : (cur() && isVis(cur().lane) ? cur() : vAt());
+  const mrow = document.createElement('div'); mrow.id = 'matchRow';
+  $('#shB').append(mrow); paintMatchRow(mrow, mc, () => filterSheet(target));
   const range = document.createElement('label'); range.className = 'fslide'; range.innerHTML = `${lang === 'en' ? 'Intensity' : 'شدة الفلتر'} <input type="range" min="0" max="1" step="0.01" value="${existing?.amount ?? 1}" aria-label="${lang === 'en' ? 'Intensity' : 'شدة الفلتر'}">`;
   $('#shB').append(range); const intensity=range.querySelector('input'); let intensitySnapped=false; intensity.onpointerdown=()=>{if(existing&&!intensitySnapped){snap();intensitySnapped=true;}}; intensity.oninput = e => { if (existing) { if(!intensitySnapped){snap();intensitySnapped=true;} existing.amount = +e.target.value; draw(); saveProjects(); } };
+}
+// Color-match row inside the filters sheet: entry, strength slider and Remove when a match exists
+function paintMatchRow(mrow, mc, back) {
+  const L = MaqtoI18n[lang === 'en' ? 'en' : 'ar'] || {};
+  if (!mc) { mrow.hidden = true; mrow.innerHTML = ''; return; }
+  mrow.hidden = false;
+  const m = mc.color && mc.color.match, has = !!(m && m.v === 2);
+  const amt = has ? Math.max(0, Math.min(100, Math.round(+m.amt || 0))) : 100;
+  mrow.innerHTML = `<div class="list"><button data-m="pick"><span class="ic2">${ico('filter')}</span><span><b>${esc(L.colMatch || 'Color match')}</b><span>${has ? esc((L.matchRef || 'Reference') + ': ' + (m.ref || '')) : esc(L.matchPick || '')}</span></span></button></div>`
+    + (has ? `<label class="mslide"><span>${esc(L.matchStrength || '')}</span><input type="range" min="0" max="100" step="1" value="${amt}" aria-label="${esc(L.matchStrength || '')}"><b>${amt}%</b></label><div class="opts"><button class="no" data-m="rm">${esc(L.matchRemove || '')}</button></div>` : '');
+  mrow.querySelector('[data-m="pick"]').onclick = () => matchRun(mc, back);
+  const r = mrow.querySelector('.mslide input');
+  if (r && has) {
+    let snapped = false; const lab = mrow.querySelector('.mslide b');
+    r.onpointerdown = () => { if (!snapped) { snap(); snapped = true; } };
+    r.oninput = e => { if (!snapped) { snap(); snapped = true; } m.amt = +e.target.value; if (lab) lab.textContent = Math.round(m.amt) + '%'; draw(); saveProjects(); };
+  }
+  const rm = mrow.querySelector('[data-m="rm"]');
+  if (rm) rm.onclick = () => { snap(); if (mc.color) delete mc.color.match; draw(); saveProjects(); paintMatchRow(mrow, mc, back); };
 }
 function fxSheet(k) {
   if (k !== 'anim') { const S = MaqtoShared, L = MaqtoI18n[lang === 'en' ? 'en' : 'ar'] || {}, en = lang === 'en';
@@ -1848,6 +1873,130 @@ async function mblurReal(c, m, bar, proj0, run, job) {
   snap(); c.mb = { fps, t0, tx, ty, rot };
   closeSheet(); toast('اتضافت ضبابية الحركة'); renderDock(); render();
 }
+// colour match (desktop "Color match", v2 Lab transfer): 8 frames across the clip and the reference
+// (first/last 5% skipped), ~128 px, decoded with the same mediabunny path the flow tools use
+function matchElPixels(el) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  g.drawImage(el, 0, 0, 128, 128);
+  return g.getImageData(0, 0, 128, 128).data;
+}
+function matchTimes(d) { // 8 sample moments across a duration, skipping the first/last 5%
+  d = Math.max(.2, d || 3);
+  return Array.from({ length: 8 }, (_, i) => Math.max(0, Math.min(d * (0.05 + 0.9 * i / 7), d - .03)));
+}
+function matchSrcTimes(m, c) { // the clip's 8 moments mapped onto its trimmed source range
+  const sd = Math.max(.2, dur(c));
+  return Array.from({ length: 8 }, (_, i) => {
+    const lt = c.freeze ? 0 : sd * (0.05 + 0.9 * i / 7);
+    return Math.max(0, Math.min((c.off || 0) + lt * c.speed, Math.max(.05, (m.dur || sd) - .03)));
+  });
+}
+async function matchClipSamples(m, times, bar, job) {
+  if (!m.blob) throw new Error(T('اختار فيديو أو صورة'));
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  const M = await mbLib();
+  const inp = new M.Input({ source: new M.BlobSource(m.blob), formats: M.ALL_FORMATS });
+  try {
+    const tr = await inp.getPrimaryVideoTrack();
+    if (!tr) throw new Error(T('اختار فيديو أو صورة'));
+    const out = []; let k = 0;
+    const sink = new M.VideoSampleSink(tr);
+    const it = sink.samplesAtTimestamps(times)[Symbol.asyncIterator]();
+    let cancelTimer = null;
+    const cancelP = new Promise((_, rej) => {
+      if (job && job.cancel) { const e = new Error('cancel'); e.cancelled = true; rej(e); return; }
+      cancelTimer = setInterval(() => { if (job && job.cancel) { const e = new Error('cancel'); e.cancelled = true; rej(e); } }, 50);
+    });
+    cancelP.catch(() => {}); // handled via race; keep Node/browsers from reporting it unhandled
+    try {
+      while (true) {
+        const nx = await Promise.race([it.next(), cancelP]);
+        if (nx.done) break;
+        const f = nx.value;
+        if (job && job.cancel) { const e = new Error('cancel'); e.cancelled = true; throw e; }
+        if (f) { try { f.draw(g, 0, 0, 128, 128); } catch {} f.close(); } // a missing frame repeats the last one
+        out.push(g.getImageData(0, 0, 128, 128).data);
+        bar((++k) / times.length);
+        if (k % 2 === 0) await new Promise(r => setTimeout(r)); // keep the sheet alive on long clips
+      }
+    } catch (e) {
+      if (e && e.cancelled) { try { await it.return?.(); } catch {} }
+      throw e;
+    } finally {
+      if (cancelTimer) clearInterval(cancelTimer);
+    }
+    if (!out.length) throw new Error(T('اختار فيديو أو صورة'));
+    return out;
+  } finally { try { inp.dispose?.(); } catch {} }
+}
+function matchRun(c, back) {
+  const L = MaqtoI18n[lang === 'en' ? 'en' : 'ar'] || {};
+  if (busy.has('match')) return toast('لسه شغّال…');
+  const m0 = media(c.mid);
+  if (!m0 || (m0.kind !== 'video' && m0.kind !== 'photo' && m0.kind !== 'live')) return toast(T('اختار فيديو أو صورة'));
+  const act = x => t >= x.start && t < x.start + dur(x);
+  const others = P.items.filter(x => x !== c && media(x.mid) && media(x.mid).kind !== 'audio' && media(x.mid).kind !== 'mask')
+    .sort((a, b) => (act(b) ? 1 : 0) - (act(a) ? 1 : 0));
+  sheet(L.colMatch || 'Color match', `<p class="xinfo">${esc(L.matchPick || '')}</p><div class="list">`
+    + `<button data-ph><span class="ic2">${ico('photo')}</span><span><b>${esc(L.matchStill)}</b></span></button>`
+    + `<button data-vd><span class="ic2">${ico('cam')}</span><span><b>${esc(L.matchVideo)}</b></span></button>`
+    + (others.length ? others.map((x, i) => `<button data-mi="${i}"><span class="ic2">${ico('filter')}</span><span><b>${esc(T('فيديو'))} ${P.items.indexOf(x) + 1} · ${dur(x).toFixed(1)}s</b>${act(x) ? `<span>${esc(L.matchNow)}</span>` : ''}</span></button>`).join('') : `<p class="xinfo">${esc(L.matchNone)}</p>`)
+    + `</div><div class="prog"><i></i></div><div class="opts"><button class="no" id="mX">${esc(L.cancel)}</button></div>`);
+  const bar = p => { const b = $('#shB .prog i'); if (b) b.style.width = Math.round(p * 100) + '%'; const lab = $('#mmL'); if (lab) lab.textContent = (L.matchWork || '') + ' ' + Math.round(p * 100) + '%'; };
+  const lab0 = $('#shB .xinfo'); if (lab0) lab0.id = 'mmL';
+  const job = { cancel: false };
+  $('#mX').onclick = () => { job.cancel = true; closeSheet(); };
+  const proj0 = P, run = sheetRun, tok = busyTake('match');
+  $('#shB').querySelector('.list').onclick = e => {
+    const b = e.target.closest('[data-ph],[data-vd],[data-mi]'); if (!b) return;
+    $('#shB').querySelectorAll('.list button').forEach(x => { x.disabled = true; });
+    matchReal(c, m0, b, others, bar, job, proj0, run, back)
+      .catch(er => { if (er && er.cancelled) return; if (run === sheetRun) { closeSheet(); toast((L.error || 'Error') + ': ' + (er && er.message || er)); } })
+      .finally(() => busyFree('match', tok));
+  };
+}
+async function matchReal(c, m0, b, others, bar, job, proj0, run, back) {
+  const L = MaqtoI18n[lang === 'en' ? 'en' : 'ar'] || {};
+  const chk = () => { if (job.cancel) { const e = new Error(L.cancelled || 'cancelled'); e.cancelled = true; throw e; } };
+  const match0 = c.color?.match;
+  let refs = [], label = '';
+  const tmp = []; // picked files live only for the sampling, never join the library
+  try {
+    if (b.dataset.ph != null || b.dataset.vd != null) {
+      const inp = document.createElement('input'); inp.type = 'file';
+      inp.accept = b.dataset.ph != null ? 'image/*' : 'video/*';
+      inp.style.cssText = OFF; document.body.appendChild(inp);
+      const f = await new Promise(res => { inp.addEventListener('cancel', () => { inp.remove(); res(null); }, { once: true }); inp.onchange = () => { const x = inp.files && inp.files[0]; inp.remove(); res(x || null); }; inp.click(); });
+      if (!f) { resetSheet(run); return; } // picker dismissed: stay on the sheet, buttons back on
+      label = f.name || '';
+      const m = await loadFile(f); tmp.push(m);
+      chk();
+      if (m.kind === 'photo') { if (!m.el) throw new Error(T('اختار فيديو أو صورة')); refs = [matchElPixels(m.el)]; bar(8 / 16); }
+      else refs = await matchClipSamples(m, matchTimes(m.dur), p => bar(p * 8 / 16), job);
+    } else {
+      const r = others[+b.dataset.mi], m = r && media(r.mid);
+      label = T('فيديو') + ' ' + (P.items.indexOf(r) + 1);
+      if (!r || !m || (m.kind !== 'video' && m.kind !== 'photo' && m.kind !== 'live')) throw new Error(T('اختار فيديو أو صورة'));
+      chk();
+      if (m.kind === 'photo') { if (!m.el) throw new Error(T('اختار فيديو أو صورة')); refs = [matchElPixels(m.el)]; bar(8 / 16); }
+      else refs = await matchClipSamples(m, matchSrcTimes(m, r), p => bar(p * 8 / 16), job);
+    }
+    chk();
+    const srcs = m0.kind === 'photo'
+      ? (m0.el ? [matchElPixels(m0.el)] : (() => { throw new Error(T('اختار فيديو أو صورة')); })())
+      : await matchClipSamples(m0, matchSrcTimes(m0, c), p => bar((8 + p * 8) / 16), job);
+    chk();
+    const match = MaqtoShared.matchCurves(srcs, refs);
+    if (job.cancel || P !== proj0 || !P.items.includes(c) || (c.color?.match ?? null) !== (match0 ?? null)) { resetSheet(run); return; }
+    snap(); (c.color ??= {}).match = { ...match, amt: 100, ref: label };
+    closeSheet(); toast(L.matchDone); render();
+    if (back) back(); // back to the filters sheet, now showing the strength slider
+  } finally {
+    for (const m of tmp) { try { if (m.url) URL.revokeObjectURL(m.url); if (m.el) m.el.remove(); } catch {} }
+  }
+}
 function stemsRun(target = null) {
   const src = target || (cur() && laneKind(cur()) !== 't' ? cur() : vAt()); if (!src) return toast('ضيف كليب الأول');
   sheet('فصل الأصوات', `<div class="list"><button disabled><span class="ic2">${ico('stems')}</span><span><b id="stL">بنفصل الصوت لـ 3 مسارات</b><span>كلام · موسيقى · مؤثرات</span></span></button></div><div class="prog"><i></i></div>`);
@@ -2056,6 +2205,37 @@ function filterLut(i) { // one timeline filter layer -> its LUT (with intensity)
   }
 }
 const flName = id => { const p = MaqtoShared.PRESETS[id] || {}; return (MaqtoI18n[lang === 'en' ? 'en' : 'ar'] || {})['p_' + id] || (lang === 'en' ? p.en : p.ar) || id; };
+// per-clip colour match (desktop "Color match", v2 Lab transfer): baked through S.colorFn like the
+// desktop bake, so the preview and both exports (which all draw via paint) share it
+const matchLutCache = new WeakMap();
+function matchLut(it) {
+  const m = it && it.color && it.color.match;
+  if (!m || m.v !== 2) return null;
+  const amt = Math.max(0, Math.min(100, +m.amt || 0));
+  if (!(amt > 0)) return null;
+  const e = matchLutCache.get(m);
+  if (e && e.amt === amt) return e.L;
+  let L = null;
+  try { L = { arr: MaqtoShared.bakeLut({ color: { match: m } }, null, 9), n: 9 }; } catch { L = null; }
+  matchLutCache.set(m, { amt, L });
+  return L;
+}
+function lutCPU(x, x0, y0, x1, y1, TT) { // trilinear sample of a baked {arr, n} table, for the no-WebGL fallback
+  const im = x.getImageData(x0, y0, x1 - x0, y1 - y0), d = im.data, arr = TT.arr, n = TT.n, f = n - 1;
+  const at = (r, g, b, c) => arr[(r + g * n + b * n * n) * 3 + c];
+  for (let p = 0; p < d.length; p += 4) {
+    const R = d[p] / 255 * f, G = d[p + 1] / 255 * f, B = d[p + 2] / 255 * f;
+    const r0 = Math.floor(R), g0 = Math.floor(G), b0 = Math.floor(B);
+    const r1 = Math.min(n - 1, r0 + 1), g1 = Math.min(n - 1, g0 + 1), b1 = Math.min(n - 1, b0 + 1);
+    const fr = R - r0, fg = G - g0, fb = B - b0;
+    for (let c = 0; c < 3; c++) {
+      const c00 = at(r0, g0, b0, c) * (1 - fr) + at(r1, g0, b0, c) * fr, c10 = at(r0, g1, b0, c) * (1 - fr) + at(r1, g1, b0, c) * fr;
+      const c01 = at(r0, g0, b1, c) * (1 - fr) + at(r1, g0, b1, c) * fr, c11 = at(r0, g1, b1, c) * (1 - fr) + at(r1, g1, b1, c) * fr;
+      d[p + c] = Math.round((((c00 * (1 - fg) + c10 * fg) * (1 - fb) + (c01 * (1 - fg) + c11 * fg) * fb)) * 255);
+    }
+  }
+  x.putImageData(im, x0, y0);
+}
 const fxName = id => { const g = MaqtoShared.FXG.find(f => f.id === id), L = MaqtoI18n[lang === 'en' ? 'en' : 'ar'] || {}; return L['fx_' + id] || (g && (lang === 'en' ? g.en : g.ar)) || id; };
 let BLC = null, BL2 = null, CO = null;
 // cut-out: the clip's person mask for this source moment, as a canvas whose alpha is the mask (one cached frame per clip)
@@ -2088,8 +2268,8 @@ function cmat(css) {
   const id = M.every((r, j) => r.every((q, k) => Math.abs(q - (j === k ? 1 : 0)) < 1e-6));
   CMS.set(css, id ? null : M); return CMS.get(css);
 }
-// a clip's look, applied to the pixels of the box it was drawn in
-function look(x, css, soft, X, Y, w, h, fx = []) {
+// a clip's look, applied to the pixels of the box it was drawn in (ML: that clip's match LUT, first)
+function look(x, css, soft, X, Y, w, h, fx = [], ML = null) {
   if (XP && XP.rec) return; // planning pass draws nothing
   const W = x.canvas.width, H = x.canvas.height, x0 = Math.max(0, Math.floor(X)), y0 = Math.max(0, Math.floor(Y)), x1 = Math.min(W, Math.ceil(X + w)), y1 = Math.min(H, Math.ceil(Y + h));
   if (x1 - x0 < 2 || y1 - y0 < 2) return;
@@ -2099,12 +2279,13 @@ function look(x, css, soft, X, Y, w, h, fx = []) {
     x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.imageSmoothingQuality = 'high'; x.drawImage(b, x0, y0, x1 - x0, y1 - y0); x.restore();
   }
   const FL = activeFilters().map(filterLut).filter(Boolean), L = lutOf('', css || ''), F = fx.map(i => MaqtoShared.fxVals({ fx: i.fx, dur: dur(i) }, t - i.start, x1 - x0, y1 - y0));
-  if (FXGL && (FL.length || L || F.length)) {
+  if (FXGL && (ML || FL.length || L || F.length)) {
     x.save(); x.setTransform(1, 0, 0, 1, 0, 0);
-    try { for (const lut of [...FL, ...(L ? [L] : [])]) x.drawImage(FXGL(x.canvas, [x0, y0, x1 - x0, y1 - y0], x1 - x0, y1 - y0, lut, null, 0), x0, y0); for (let k = 0; k < Math.max(1, F.length); k++) x.drawImage(FXGL(x.canvas, [x0, y0, x1 - x0, y1 - y0], x1 - x0, y1 - y0, null, F[k], t - (fx[k] ? fx[k].start : 0)), x0, y0); x.restore(); return; }
+    try { for (const lut of [...(ML ? [ML] : []), ...FL, ...(L ? [L] : [])]) x.drawImage(FXGL(x.canvas, [x0, y0, x1 - x0, y1 - y0], x1 - x0, y1 - y0, lut, null, 0), x0, y0); for (let k = 0; k < Math.max(1, F.length); k++) x.drawImage(FXGL(x.canvas, [x0, y0, x1 - x0, y1 - y0], x1 - x0, y1 - y0, null, F[k], t - (fx[k] ? fx[k].start : 0)), x0, y0); x.restore(); return; }
     catch (e) { x.restore(); console.warn('fxgl', e); }
   }
   if (FXGL && (x === cx || x === cx2)) return; // live preview uses WebGL whenever available
+  if (ML) lutCPU(x, x0, y0, x1, y1, ML);
   const M = css && cmat(css); if (!M) return;
   const im = x.getImageData(x0, y0, x1 - x0, y1 - y0), d = im.data, [[a, b, c, e], [f, g, k, l], [m, n, o, q]] = M;
   for (let p = 0; p < d.length; p += 4) { const r = d[p], gg = d[p + 1], bb = d[p + 2]; d[p] = a * r + b * gg + c * bb + e; d[p + 1] = f * r + g * gg + k * bb + l; d[p + 2] = m * r + n * gg + o * bb + q; } // Uint8ClampedArray clamps
@@ -2214,7 +2395,7 @@ function paint(x, W, H) {
     if (!done) scene(x, W, H, v, Math.min(t - v.start, dur(v) - .001));
   }
   x.restore(); x.filter = 'none';
-  if (vr) look(x, flt, soft, ...vr, fxi);
+  if (vr) look(x, flt, soft, ...vr, fxi, matchLut(v));
   if (has('وميض')) { x.fillStyle = `rgba(255,255,255,${Math.max(0, Math.sin(t * 18)) * .55})`; x.fillRect(0, 0, W, H); }
   if (has('حبوب فيلم')) { const r = rng(Math.floor(t * 24) + 7); x.fillStyle = 'rgba(255,255,255,.18)'; for (let n = 0; n < 400; n++) x.fillRect(r() * W, r() * H, 2, 2); }
   // overlay lanes: each active clip sits on top of the main video, higher lanes on top
@@ -2224,7 +2405,7 @@ function paint(x, W, H) {
     const ccx = W * (.5 + (k % 2 ? .13 : -.13) + f.x) + tox, ccy = H * (.3 + f.y) + (k - 1) * H * .07 + toy, ox = ccx - w / 2, oy = ccy - h / 2;
     if (rec) BX.push({ id: o.id, x: ox, y: oy, w, h });
     if (!o.cut) { x.fillStyle = 'rgba(0,0,0,.35)'; x.beginPath(); x.roundRect(ox + W * .012, oy + W * .018, w, h, rr); x.fill(); }
-    x.save(); x.beginPath(); x.roundRect(ox, oy, w, h, rr); x.clip(); x.translate(ccx, ccy); x.rotate((o.rot || 0) * Math.PI / 180); x.scale(o.flip ? -1 : 1, 1); x.translate(-w0 / 2, -h0 / 2); scene(x, w0, h0, o, t - o.start); x.restore(); look(x, flt, soft, ox, oy, w, h, fxi);
+    x.save(); x.beginPath(); x.roundRect(ox, oy, w, h, rr); x.clip(); x.translate(ccx, ccy); x.rotate((o.rot || 0) * Math.PI / 180); x.scale(o.flip ? -1 : 1, 1); x.translate(-w0 / 2, -h0 / 2); scene(x, w0, h0, o, t - o.start); x.restore(); look(x, flt, soft, ox, oy, w, h, fxi, matchLut(o));
     if (!o.cut) { x.strokeStyle = 'rgba(255,255,255,.85)'; x.lineWidth = W * .006; x.beginPath(); x.roundRect(ox, oy, w, h, rr); x.stroke(); }
   }
   for (const o of P.items.filter(i => i.lane[0] === 't' && t >= i.start && t < i.start + dur(i))) {

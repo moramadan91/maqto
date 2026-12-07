@@ -5481,7 +5481,7 @@ function inspector() {
       h.push(fld.range('brightness', 'brightness', 0.5, 1.5, 0.01, it, 1), fld.range('contrast', 'contrast', 0.5, 1.5, 0.01, it, 1));
       h.push(fld.range('saturation', 'saturation', 0, 2, 0.01, it, 1), fld.range('temp', 'temp', -1, 1, 0.01, it));
       h.push(`<div class="row2 cbtns"><button id="autoAdj" data-i="wand-sparkles"><span>${tr('autoAdj')}</span></button><button id="colMatch" data-i="pipette"><span>${tr('colMatch')}</span></button></div><p class="hint">${tr('autoHint')}</p>`);
-      if (C.match) h.push(fld.range('color.match.amt', 'matchAmt', 0, 100, 1, it, 100));
+      if (C.match) h.push(`<p class="hint">${tr('matchRef')}: ${esc(C.match.ref || '')}</p>`, fld.range('color.match.amt', 'matchStrength', 0, 100, 1, it, 100), `<button class="wide ghost" id="matchRemove">${tr('matchRemove')}</button>`);
       h.push(`<button class="wide" id="colReset" data-i="rotate-ccw"><span>${tr('resetAllColor')}</span></button>`);
     } else if (colSub === 'hsl') {
       h.push(`<div class="hsw">${S.HSL_BANDS.map(([b, hc]) => { const v = (C.hsl || {})[b]; const used = v && (num(v.h, 0) || num(v.s, 0) || num(v.l, 0));
@@ -5616,6 +5616,7 @@ function inspector() {
   paintMblurStatus();
   bind('#fillSwap',() => { snapshot(); const f = it.fill; [f.c1, f.c2, f.a1, f.a2] = [f.c2, f.c1, f.a2, f.a1]; dirty = true; refresh(); });
   bind('#colMatch', () => colorMatchPick(it));
+  bind('#matchRemove', () => { snapshot(); delete it.color?.match; dirty = true; refresh(); });
 }
 $('#inspBody').addEventListener('click', e => {
   const action = e.target.closest('[data-object]')?.dataset.object;
@@ -5783,15 +5784,15 @@ function releaseVideoFrame(v) {
   v.load();
   v.remove();
 }
-async function framePixels(it, lt) {
+async function framePixels(it, lt, size = 96) {
   const m = media(it), still = m.kind === 'image';
   const src = still ? imgFor(m) : await readVideoFrame(m, num(it.in, 0) + S.srcAt(it, clamp(lt, 0, it.dur - 0.05)));
   if (still && !src.complete) await new Promise(ok => { src.onload = ok; });
-  const c = document.createElement('canvas'); c.width = c.height = 96;
+  const c = document.createElement('canvas'); c.width = c.height = size;
   const x = c.getContext('2d', { willReadFrequently: true });
   try {
-    x.drawImage(src, 0, 0, 96, 96);
-    return x.getImageData(0, 0, 96, 96).data;
+    x.drawImage(src, 0, 0, size, size);
+    return x.getImageData(0, 0, size, size).data;
   } finally { if (!still) releaseVideoFrame(src); }
 }
 function frameStats(d) {
@@ -5810,32 +5811,34 @@ async function autoAdjust(it) {
   (it.color ??= {}).auto = { lo, hi };
   dirty = true; refresh(); toast(tr('autoDone'));
 }
-// Colour match (Reinhard in Lab): pick a clip (the ones under the playhead first) or a still image;
-// this clip's frame statistics are moved onto the reference's and stored as RGB gain/offset with an amount.
+// Match a clip's sampled Lab distributions to a clip, still, or external video.
 function colorMatchPick(it) {
   const others = P.items.filter(x => x !== it && media(x) && media(x).kind !== 'audio' && !isText(x)).sort((a, b) => active(b, t) - active(a, t));
   $('#modal').hidden = false;
-  $('#mBox').innerHTML = `<h3>${tr('colMatch')}</h3><p class="hint">${tr('matchPick')}</p><div class="mlist"><button data-still>${icon('upload')}<b>${tr('matchStill')}</b></button>${others.map((x, i) => `<button data-mi="${i}"><b dir="ltr">${esc(media(x).name)}</b><small>${active(x, t) ? tr('matchNow') + ' · ' : ''}${x.start.toFixed(1)}s</small></button>`).join('')}</div><div class="acts"><span class="flex"></span><button id="mNo">${tr('cancel')}</button></div>`;
+  $('#mBox').innerHTML = `<h3>${tr('colMatch')}</h3><p class="hint">${tr('matchPick')}</p><div class="mlist"><button data-still>${icon('upload')}<b>${tr('matchStill')}</b></button><button data-video>${icon('upload')}<b>${tr('matchVideo')}</b></button>${others.map((x, i) => `<button data-mi="${i}"><b dir="ltr">${esc(media(x).name)}</b><small>${active(x, t) ? tr('matchNow') + ' · ' : ''}${x.start.toFixed(1)}s</small></button>`).join('')}</div><div class="acts"><span class="flex"></span><button id="mNo">${tr('cancel')}</button></div>`;
+  cancelled = false;
   $('#mNo').onclick = hideModal;
   $('#mBox').onclick = async e => {
-    const b = e.target.closest('[data-mi],[data-still]');
-    if (!b) return;
+    const b = e.target.closest('[data-mi],[data-still],[data-video]'); if (!b) return;
     try {
-      let rd;
+      let refs = [], label = '';
       if (b.dataset.still != null) {
-        const f = await TA.dialog.open({ filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
-        grantAccess(f);
-        if (!f) return;
-        const im = new Image(); im.crossOrigin = 'anonymous';
-        await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = urlOf({ path: f }); });
-        const c = document.createElement('canvas'); c.width = c.height = 96;
-        const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, 96, 96);
-        rd = x.getImageData(0, 0, 96, 96).data;
-      } else { const ref = others[+b.dataset.mi]; rd = await framePixels(ref, active(ref, t) ? t - ref.start : ref.dur / 2); }
-      hideModal();
-      const m = S.reinhardGainOffset(S.labStats(await framePixels(it, t - it.start)), S.labStats(rd));
-      snapshot(); (it.color ??= {}).match = { ...m, amt: 100 }; dirty = true; refresh(); toast(tr('matchDone'));
-    } catch (er) { hideModal(); toast(tr('error') + ': ' + cleanErr(er)); }
+        const f = await TA.dialog.open({ filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
+        if (!f) return; grantAccess(f); label = String(f).split(/[\\/]/).pop();
+        const im = new Image(); im.crossOrigin = 'anonymous'; await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = urlOf({ path: f }); });
+        const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, 128, 128); refs = [x.getImageData(0, 0, 128, 128).data];
+      } else if (b.dataset.video != null) {
+        const f = await TA.dialog.open({ filters: [{ name: 'Video', extensions: ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'avi'] }] });
+        if (!f) return; grantAccess(f); label = String(f).split(/[\\/]/).pop(); cancelled = false;
+        const dur = await new Promise((ok, no) => { const v = document.createElement('video'); v.preload = 'metadata'; v.onloadedmetadata = () => { ok(v.duration); v.removeAttribute('src'); }; v.onerror = () => no(new Error('Video metadata')); v.src = urlOf({ path: f }); });
+        for (let i = 0; i < 8; i++) { if (cancelled) throw new Error(tr('cancelled')); progress(tr('matchWork'), i / 8); const sec = dur * (0.05 + 0.9 * i / 7); const bytes = new Uint8ClampedArray(await inv('gray_frames', { args: ['-v','error','-ss',sec.toFixed(3),'-i',f,'-an','-frames:v','1','-vf','scale=128:128:force_original_aspect_ratio=decrease,pad=128:128:(ow-iw)/2:(oh-ih)/2','-pix_fmt','rgba','-f','rawvideo','pipe:1'] })); if (bytes.length >= 128 * 128 * 4) refs.push(bytes.subarray(0, 128 * 128 * 4)); }
+      } else { const ref = others[+b.dataset.mi]; label = media(ref).name; for (let i = 0; i < 8; i++) { if (cancelled) throw new Error(tr('cancelled')); progress(tr('matchWork'), i / 8); refs.push(await framePixels(ref, ref.dur * (0.05 + 0.9 * i / 7), 128)); } }
+      if (!refs.length) throw new Error('no reference frames');
+      if (cancelled) throw new Error(tr('cancelled'));
+      const srcs = []; for (let i = 0; i < 8; i++) { if (cancelled) throw new Error(tr('cancelled')); progress(tr('matchWork'), (8 + i) / 16); srcs.push(await framePixels(it, it.dur * (0.05 + 0.9 * i / 7), 128)); }
+      if (cancelled) throw new Error(tr('cancelled'));
+      const match = S.matchCurves(srcs, refs); hideModal(); snapshot(); (it.color ??= {}).match = { ...match, amt: 100, ref: label }; dirty = true; refresh(); toast(tr('matchDone'));
+    } catch (er) { hideModal(); if (!cancelled) toast(tr('error') + ': ' + cleanErr(er)); }
   };
 }
 // Colour curve editor: drag points, click the line to add one, double-click a point to remove it.

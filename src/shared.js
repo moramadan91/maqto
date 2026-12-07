@@ -707,6 +707,36 @@
     return { gain: f.map(x => x[0]), off: f.map(x => x[1]) };
   }
 
+  // Compact Lab histogram transfer for multi-frame look matching.
+  function matchCurves(srcPixelsList, refPixelsList) {
+    const ranges = [[0, 100], [-128, 127], [-128, 127]], bins = 256;
+    const hist = () => ranges.map(() => new Float64Array(bins)), sh = hist(), rh = hist();
+    const add = (list, dst) => { for (const d of list || []) for (let i = 0; i + 3 < d.length; i += 4) { if (d[i + 3] < 16) continue; const lab = rgb2lab(d[i] / 255, d[i + 1] / 255, d[i + 2] / 255); for (let k = 0; k < 3; k++) { const [lo, hi] = ranges[k]; dst[k][clamp(Math.floor((lab[k] - lo) / (hi - lo) * bins), 0, bins - 1)]++; } } };
+    add(srcPixelsList, sh); add(refPixelsList, rh);
+    const maps = ranges.map((range, k) => {
+      if (sh[k].every((v, i) => v === rh[k][i])) return Array.from({ length: 33 }, (_, i) => range[0] + (range[1] - range[0]) * i / 32);
+      const cdf = h => { const o = new Float64Array(bins); let n = 0; for (let i = 0; i < bins; i++) o[i] = n += h[i]; return o; };
+      const a = cdf(sh[k]), b = cdf(rh[k]), sn = a[bins - 1], rn = b[bins - 1];
+      if (!sn || !rn) return Array.from({ length: 33 }, (_, i) => range[0] + (range[1] - range[0]) * i / 32);
+      const raw = new Float64Array(bins); let j = 0;
+      for (let i = 0; i < bins; i++) { const q = a[i] / sn; while (j < bins - 1 && b[j] / rn < q) j++; raw[i] = range[0] + (range[1] - range[0]) * j / (bins - 1); }
+      const sm = Array.from({ length: bins }, (_, i) => { let sum = 0, w = 0; for (let d = -3; d <= 3; d++) { const z = clamp(i + d, 0, bins - 1), wt = 4 - Math.abs(d); sum += raw[z] * wt; w += wt; } return sum / w; });
+      const step = (range[1] - range[0]) / 32, out = [];
+      for (let i = 0; i <= 32; i++) { const x = i * (bins - 1) / 32, ix = Math.floor(x), y = sm[ix] * (1 - (x - ix)) + sm[Math.min(bins - 1, ix + 1)] * (x - ix); out.push(i ? clamp(y, out[i - 1] + step * 0.25, out[i - 1] + step * 4) : clamp(y, ...range)); }
+      return out.map(v => +clamp(v, ...range).toFixed(3));
+    });
+    const ev = (k, x) => { const [lo, hi] = ranges[k], p = clamp((x - lo) / (hi - lo), 0, 1) * 32, i = Math.floor(p); return maps[k][i] * (1 - p + i) + maps[k][Math.min(32, i + 1)] * (p - i); };
+    const means = (list, transfer) => { const sum = Array.from({ length: 3 }, () => [0, 0, 0]), n = [0, 0, 0]; for (const d of list || []) for (let i = 0; i + 3 < d.length; i += 4) { if (d[i + 3] < 16) continue; const l = rgb2lab(d[i] / 255, d[i + 1] / 255, d[i + 2] / 255), q = transfer ? [ev(0, l[0]), ev(1, l[1]), ev(2, l[2])] : l, band = q[0] < 33 ? 0 : q[0] > 66 ? 2 : 1; for (let k = 0; k < 3; k++) sum[band][k] += q[k]; n[band]++; } return sum.map((x, i) => n[i] ? x.map(v => v / n[i]) : [0, 0, 0]); };
+    const sm = means(srcPixelsList, true), rm = means(refPixelsList, false), offsets = sm.map((x, i) => [1, 2].map(k => +clamp(rm[i][k] - x[k], -24, 24).toFixed(3)));
+    return { v: 2, L: maps[0], a: maps[1], b: maps[2], bands: { sh: offsets[0], mid: offsets[1], hi: offsets[2] } };
+  }
+  function matchV2Lab(M, lab) {
+    const ranges = [[0, 100], [-128, 127], [-128, 127]], out = lab.map((x, k) => { const [lo, hi] = ranges[k], p = clamp((x - lo) / (hi - lo), 0, 1) * 32, i = Math.floor(p), a = M[['L', 'a', 'b'][k]]; return a[i] * (1 - p + i) + a[Math.min(32, i + 1)] * (p - i); });
+    const L = out[0], ws = clamp((50 - L) / 34, 0, 1), wh = clamp((L - 50) / 34, 0, 1), wm = 1 - Math.max(ws, wh), B = M.bands || {};
+    for (let k = 0; k < 2; k++) out[k + 1] += (B.sh?.[k] || 0) * ws + (B.mid?.[k] || 0) * wm + (B.hi?.[k] || 0) * wh;
+    return out;
+  }
+
   // Does the clip use anything beyond the basic grade?
   function hasColor(it) {
     const c = it.color;
@@ -736,7 +766,8 @@
     return (r, gg, b) => {
       let v = [r, gg, b];
       if (A) v = v.map((x, i) => (x - A.lo[i]) / Math.max(0.05, A.hi[i] - A.lo[i]));
-      if (M) v = v.map((x, i) => x * (1 + (M.gain[i] - 1) * ma) + M.off[i] * ma);
+      if (M && M.v === 2) { const q = lab2rgb(...matchV2Lab(M, rgb2lab(...v))); v = v.map((x, i) => x + (q[i] - x) * ma); }
+      else if (M) v = v.map((x, i) => x * (1 + (M.gain[i] - 1) * ma) + M.off[i] * ma);
       if (A || M) v = v.map(x => clamp(x, 0, 1));
       if (ul) { const u = sampleLut(ul, v[0], v[1], v[2]); v = v.map((x, i) => x + (u[i] - x) * um); }
       if (pf) v = pf(v[0], v[1], v[2]);
@@ -2412,7 +2443,7 @@
       meta.bitrate > 50_000_000);
   }
 
-  const api = { pinAlphaExpr, validPin, rgb2hsl, curveLut, curvesFilter, qualWeight, rgb2lab, lab2rgb, labStats, reinhardGainOffset, multicamTime, cutIndex, recordCut, switchSegment, cutsToSegments, multicamAngle, multicamClips, expandMulticam, needsProxy, FX, FX_CAT, FXG, FXG0, fxgGLSL, fxOf, fxVals, fxChain, TR_MOVE, trSub, trVal, BLEND_FF, TRANS, GLT, TR_SLIDE, TR_DIP, TR_GEQ, ease3, easeExpr, transClip, transIn, transOut, transWindow, hasKey, keyUV, MASKS, MASK_DEF, hasMask, drawMask, num, clamp, CURVES, curveSpeed, curveDur, uAtF, fAtU, hasCurve, srcLen, srcAt, filmstripTiles, filmstripSourceTime, filmstripFrameIndex, filmstripSampleStep, ltAt, rateAt, subCurve, EASE, VA_IN, VA_OUT, VA_LOOP, RICH, vaFx, richSegs, segFrames, hasVa, vaDelta, withVa, bakeVa, PRESETS, grade, HSL_BANDS, LOOKS, LUT_N, hasColor, colorFn, curveFn, parseCube, sampleLut, bakeLut, cubeText, colorKey, srcCrop, logoBox, layout, fadeAlpha, audioFade, voiceSettings, fxKey, projectDur, markerTitle, normalizeMarkers, youtubeChapters, groupSpan, SOCIAL_EXPORT_PRESETS, exportPresetSettings, upscaleEstimate, upscale4k, snapshotExport, scaleProject, parseWhisper, groupWords, trkAt, trkExpr, pwExpr, VIS_KF, KF, kfVal, volumeAt, DUCK_DEFAULTS, duckGainKeys, writeDuckKeys, speechTimelineRegions, hasKf, animAt, shiftTimes };
+  const api = { pinAlphaExpr, validPin, rgb2hsl, curveLut, curvesFilter, qualWeight, rgb2lab, lab2rgb, labStats, reinhardGainOffset, matchCurves, multicamTime, cutIndex, recordCut, switchSegment, cutsToSegments, multicamAngle, multicamClips, expandMulticam, needsProxy, FX, FX_CAT, FXG, FXG0, fxgGLSL, fxOf, fxVals, fxChain, TR_MOVE, trSub, trVal, BLEND_FF, TRANS, GLT, TR_SLIDE, TR_DIP, TR_GEQ, ease3, easeExpr, transClip, transIn, transOut, transWindow, hasKey, keyUV, MASKS, MASK_DEF, hasMask, drawMask, num, clamp, CURVES, curveSpeed, curveDur, uAtF, fAtU, hasCurve, srcLen, srcAt, filmstripTiles, filmstripSourceTime, filmstripFrameIndex, filmstripSampleStep, ltAt, rateAt, subCurve, EASE, VA_IN, VA_OUT, VA_LOOP, RICH, vaFx, richSegs, segFrames, hasVa, vaDelta, withVa, bakeVa, PRESETS, grade, HSL_BANDS, LOOKS, LUT_N, hasColor, colorFn, curveFn, parseCube, sampleLut, bakeLut, cubeText, colorKey, srcCrop, logoBox, layout, fadeAlpha, audioFade, voiceSettings, fxKey, projectDur, markerTitle, normalizeMarkers, youtubeChapters, groupSpan, SOCIAL_EXPORT_PRESETS, exportPresetSettings, upscaleEstimate, upscale4k, snapshotExport, scaleProject, parseWhisper, groupWords, trkAt, trkExpr, pwExpr, VIS_KF, KF, kfVal, volumeAt, DUCK_DEFAULTS, duckGainKeys, writeDuckKeys, speechTimelineRegions, hasKf, animAt, shiftTimes };
   const KEY_CODES = {
     Space: 'Space', Backspace: 'Delete', Delete: 'Delete', Escape: 'Escape', Home: 'Home', End: 'End',
     ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown',
