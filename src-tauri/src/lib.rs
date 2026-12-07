@@ -2181,6 +2181,15 @@ pub fn run() {
         .setup(|app| {
             #[cfg(all(target_os = "macos", feature = "mas"))]
             bookmarks::restore(app.handle());
+            // The updater only exists in the dmg/Windows build, so its permissions are granted here
+            // instead of in a capability file (the MAS build would reject the unknown permission).
+            #[cfg(all(desktop, feature = "dmg"))]
+            app.add_capability(
+                tauri::ipc::CapabilityBuilder::new("updater")
+                    .window("main")
+                    .permission("updater:default")
+                    .permission("process:allow-restart"),
+            )?;
             #[cfg(target_os = "macos")]
             app.set_menu(app_menu(app.handle())?)?;
             app.manage(mcp::Bridge::start(app.handle().clone()));

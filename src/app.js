@@ -1,6 +1,6 @@
 'use strict';
 window.addEventListener('error', e => window.__TAURI__?.core.invoke('dev_log', { msg: `${e.message} @${e.lineno}` }));
-window.addEventListener('unhandledrejection', e => window.__TAURI__?.core.invoke('dev_log', { msg: 'rejection: ' + (e.reason && (e.reason.stack || e.reason)) }));
+window.addEventListener('unhandledrejection', e => window.__TAURI__?.core.invoke('dev_log', { msg: 'rejection: ' + (e.reason && ((e.reason.message ? e.reason.message + ' ' : '') + (e.reason.stack || e.reason))) }));
 window.addEventListener('error', e => window.__TAURI__?.core.invoke('dev_log', { msg: 'error: ' + (e.error?.stack || e.message) }));
 const S = window.MaqtoShared, G = window.MaqtoGraph, I18N = window.MaqtoI18n, ICONS = window.MaqtoIcons;
 const interchange = window.MaqtoInterchange;
@@ -11726,6 +11726,17 @@ $('#bAITools').onclick = () => {
 window.addEventListener('focus', () => { if (panelVisible('aiTools')) refreshAITools(); });
 
 
+const appBuildFlavor = inv('build_flavor').catch(() => 'dmg');
+// MAS sandbox: remember user-picked files so they keep working after a relaunch. No-op on dmg.
+function grantAccess(paths) {
+  if (paths == null) return Promise.resolve();
+  const list = (Array.isArray(paths) ? paths : [paths]).filter(p => typeof p === 'string' && p);
+  if (!list.length) return Promise.resolve();
+  return appBuildFlavor.then(flavor => {
+    if (flavor !== 'mas') return;
+    return inv('bookmark_add', { paths: list }).catch(() => {});
+  }).catch(() => {});
+}
 (async () => {
 MEDIA_BASE = await inv('media_base');
 inv('fonts_downloaded').then(m => {
@@ -12028,17 +12039,6 @@ async function mcpCall(method, p) {
 }
 /* ---------- assistant: the user's own Claude Code drives the editor through the MCP tools above ---------- */
 const asst = { session: '', job: null, el: null, failed: false };
-const appBuildFlavor = inv('build_flavor').catch(() => 'dmg');
-// MAS sandbox: remember user-picked files so they keep working after a relaunch. No-op on dmg.
-function grantAccess(paths) {
-  if (paths == null) return Promise.resolve();
-  const list = (Array.isArray(paths) ? paths : [paths]).filter(p => typeof p === 'string' && p);
-  if (!list.length) return Promise.resolve();
-  return appBuildFlavor.then(flavor => {
-    if (flavor !== 'mas') return;
-    return inv('bookmark_add', { paths: list }).catch(() => {});
-  }).catch(() => {});
-}
 const LOGIN_RE = /Not logged in|Please run \/login|Failed to authenticate|OAuth session expired/i;
 function asstPanel() {
   if (asst.el) return asst.el;
