@@ -32,24 +32,25 @@ ort = "2.0.0-rc.15"
 tauri-plugin-updater = { version = "2", optional = true }
 tauri-plugin-process = { version = "2", optional = true }
 
+# Apple Vision optical flow (also available on macOS)
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSData", "NSLocale", "NSOperation", "NSArray", "NSError", "NSSet", "NSIndexSet", "NSDictionary", "NSObject"] }
+objc2-vision = { version = "0.3", default-features = false, features = ["VNGenerateOpticalFlowRequest", "VNRequest", "VNRequestHandler", "VNTargetedImageRequest", "VNObservation", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFDictionary"] }
+
 # security-scoped bookmarks on macOS (sandboxed MAS build only)
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSData", "NSError", "NSArray"] }
 whisper-rs = { version = "0.16", features = ["metal"], optional = true }
 
 # saving exports to Photos on iOS
 [target.'cfg(target_os = "ios")'.dependencies]
-objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSLocale", "NSOperation", "NSArray", "NSError", "NSSet", "NSIndexSet"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIApplication", "UIWindow", "UIView", "UIResponder", "UIScene", "UIWindowScene", "block2"] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNNotificationSound", "block2"] }
 objc2-speech = "0.3"
 objc2-authentication-services = "0.3"
-objc2-vision = "0.3"
-objc2-core-video = "0.3"
-objc2-core-foundation = "0.3"
 whisper-rs = { version = "0.16", features = ["metal"] } # auto captions: the desktop's whisper model, run on the phone
 
 [profile.release]

@@ -30,6 +30,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const icon = n => `<svg class="ic" viewBox="0 0 24 24">${ICONS[n] || ''}</svg>`;
 const IS_MAC = /Mac/.test(navigator.userAgent);
+const HAS_VISION_FLOW = IS_MAC;
 const AI_TOOLS_NEW = true;
 const seenVersionKey = 'kadr.seenVersion';
 // Startup persists language and workspace defaults even on a fresh install.
@@ -582,7 +583,7 @@ function depthVisual(it, m, project = P) {
     kind: animatedStill ? 'video' : m.kind, fps: clamp(animatedStill ? project.fps : m.fps || 30, 1, 240),
     dur: m.kind === 'video' ? S.srcLen(it) : it.dur };
 }
-const preparedVisual = (it, m, project = P) => stabVisual(it, m) || depthVisual(it, m, project) || upscaleVisual(it, m);
+const preparedVisual = (it, m, project = P) => stabVisual(it, m) || mblurVisual(it, m) || depthVisual(it, m, project) || upscaleVisual(it, m);
 function depthStatus(it, m) {
   if (depthTask?.item === it) {
     const task = depthTask, pct = Math.round(task.p * 100);
@@ -5429,6 +5430,7 @@ function inspector() {
     h.push(grp('fxSec', fld.select('fx.id', 'effect', [['', tr('fx_none')], ...S.FX.map(x => [x, tr('fx_' + x)])], it) +
       (S.fxOf(it) ? fld.range('fx.a', 'fxAmt', 0, 1, 0.01, it, 0.5) : '')));
     if (stabMedia(it)) h.push(stabInspector(it));
+    if (HAS_VISION_FLOW && stabMedia(it)) h.push(mblurInspector(it));
     if (upscaleMedia(it)) h.push(depthInspector(it, media(it)), upscaleInspector(it, media(it)));
     if (it.track !== 'v1' && !it.pin?.on) h.push(trkBtns(it));
     if (!FM) h.push(`<div id="cropGrp">${grp('cropSec', `<div class="row2">${fld.range('crop.l', 'cropL', 0, 0.45, 0.01, it)}${fld.range('crop.r', 'cropR', 0, 0.45, 0.01, it)}</div>` +
@@ -5606,6 +5608,12 @@ function inspector() {
     if (control.type === 'range') control.oninput = () => { $('#stabStrength').value = control.value; };
   }
   paintStabStatus();
+  bind('#mblurOff', () => setMotionBlur(it, { on: false }));
+  for (const control of $$('#inspBody [data-mblur]')) {
+    control.onchange = () => { const field = control.dataset.mblur, focused = document.activeElement === control; setMotionBlur(it, { [field]: control.type === 'checkbox' ? control.checked : +control.value }); if (focused) $(`#inspBody [data-mblur="${field}"]`)?.focus({ preventScroll: true }); };
+    if (control.type === 'range') control.oninput = () => { $('#mblurStrength').value = (+control.value).toFixed(2); };
+  }
+  paintMblurStatus();
   bind('#fillSwap',() => { snapshot(); const f = it.fill; [f.c1, f.c2, f.a1, f.a2] = [f.c2, f.c1, f.a2, f.a1]; dirty = true; refresh(); });
   bind('#colMatch', () => colorMatchPick(it));
 }
@@ -6533,6 +6541,25 @@ async function runTrack(f, src, box) {
   const N = Math.floor(buf.length / (W * H));
   if (!N) throw new Error(tr('trk_noVideo'));
   const frame = i => buf.subarray(i * W * H, (i + 1) * W * H);
+  let vision = null;
+  if (HAS_VISION_FLOW && N > 1) try {
+    const rgbaArgs = ['-v', 'error', '-ss', String(num(src.in, 0) + (lo - src.start) * sp), '-t', String((hi - lo) * sp), '-i', m.path, '-an', '-vf',
+      [...vf.slice(0, -1), `scale=${W}:${H}`, 'format=rgba'].join(','), '-frames:v', String(N), '-pix_fmt', 'rgba', '-f', 'rawvideo', 'pipe:1'];
+    const rgba = new Uint8Array(await inv('gray_frames', { args: rgbaArgs }));
+    const fl = W * H * 4, nf = Math.floor(rgba.length / fl), flows = new Array(Math.max(0, nf - 1));
+    for (let base = 0; base < nf - 1; base += 23) {
+      if (cancelled) throw new Error(tr('cancelled'));
+      const count = Math.min(24, nf - base), chunk = rgba.subarray(base * fl, (base + count) * fl);
+      const raw = await window.__TAURI_INTERNALS__.invoke('flow_raw', chunk, { headers: { w: String(W), h: String(H), n: String(count) } });
+      const f32 = raw instanceof ArrayBuffer ? new Float32Array(raw) : new Float32Array(raw.buffer, raw.byteOffset || 0, Math.floor(raw.byteLength / 4));
+      const gw = Math.round(f32[0]), gh = Math.round(f32[1]), cells = gw * gh * 2;
+      if (!gw || !gh) throw new Error('flow');
+      let p = 2;
+      for (let j = 0; j < count - 1; j++) { flows[base + j] = { grid: f32.slice(p + 5, p + 5 + cells), gw, gh }; p += 5 + cells; }
+    }
+    vision = flows;
+  } catch (e) { if (cancelled) throw e; vision = null; }
+  if (cancelled) throw new Error(tr('cancelled'));
   const tw = Math.max(4, Math.round(bw * kx)), th = Math.max(4, Math.round(bh * ky));
   const patch = (g, x, y) => { // template at integer top-left, zero-mean
     const p = new Float32Array(tw * th);
@@ -6573,7 +6600,18 @@ async function runTrack(f, src, box) {
     let tpl = Float32Array.from(tpl0), tn = norm(tpl), px = sx, py = sy, vx = 0, vy = 0;
     for (let i = i0 + dir; i >= 0 && i < N; i += dir) {
       if (cancelled) throw new Error(tr('cancelled'));
-      const g = frame(i), hit = match(g, tpl, tn, px + vx, py + vy);
+      let predX = px + vx, predY = py + vy;
+      if (vision?.[Math.min(i, i - dir)] && i !== i0) {
+        const pairIndex = dir > 0 ? i - 1 : i, pair = vision[pairIndex];
+        if (pair) {
+          const gx = clamp(px / Math.max(1, W - 1), 0, 1) * (pair.gw - 1), gy = clamp(py / Math.max(1, H - 1), 0, 1) * (pair.gh - 1);
+          const x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(pair.gw - 1, x0 + 1), y1 = Math.min(pair.gh - 1, y0 + 1), ux = gx - x0, uy = gy - y0;
+          let dx = 0, dy = 0;
+          for (const [x, y, wt] of [[x0,y0,(1-ux)*(1-uy)],[x1,y0,ux*(1-uy)],[x0,y1,(1-ux)*uy],[x1,y1,ux*uy]]) { const o = (y * pair.gw + x) * 2; dx += pair.grid[o] * wt; dy += pair.grid[o + 1] * wt; }
+          predX = px + dx * W * dir; predY = py + dy * H * dir;
+        }
+      }
+      const g = frame(i), hit = match(g, tpl, tn, predX, predY);
       if (hit.r < 0.35) lost++; else { vx = (hit.x - px) * 0.7; vy = (hit.y - py) * 0.7; px = hit.x; py = hit.y; }
       if (hit.r > 0.75) { // slow template refresh follows lighting/shape changes without drifting
         const p = patch(g, Math.round(px), Math.round(py));
@@ -7469,6 +7507,21 @@ function rotateSel() {
   refresh();
 }
 const stabJobs = new Map();
+const mblurJobs = new Map();
+let exportMblur = null;
+const mblurSettings = v => ({ on: v?.on === true, strength: clamp(num(v?.strength, 0.5), 0, 1) });
+const mblurKey = req => JSON.stringify([req.path, req.sourceKey, Math.round(req.strength * 1000) / 1000, req.toneMap]);
+function mblurRequest(it, m) { if (!HAS_VISION_FLOW || !it?.mblur?.on || !isStabMedia(it, m || media(it))) return null; const s=mblurSettings(it.mblur); return { path:m.path, sourceKey:m.sourceKey, strength:Math.round(s.strength * 1000) / 1000, toneMap:G.toneMap(m)||null }; }
+function mblurState(req) { return req && mblurJobs.get(mblurKey(req)); }
+function mblurVisual(it,m) { if (stabVisual(it,m)) return null; const req=mblurRequest(it,m), state=req&&mblurState(req); return state?.path ? {...m,path:state.path,hdr:false,wholeSource:true} : null; }
+function ensureMblur(req,retry=false) { const key=mblurKey(req), prev=mblurState(req); if(prev&&!prev.cancelled&&!(retry&&prev.error))return prev; const state={job:uid(),p:0,pending:true};mblurJobs.set(key,state);state.wait=inv('video_mblur',{request:req,job:state.job}).then(({path})=>{if(!state.cancelled)state.path=path},e=>{state.error=cleanErr(e)}).finally(()=>{state.pending=false;paintMblurStatus();needsDraw=true});return state; }
+function syncMblurJobs() { const used=new Set();for(const it of P.items){const req=!offline.has(it.media)&&!stabRequest(it,media(it))&&!stabVisual(it,media(it))&&mblurRequest(it,media(it));if(req)used.add(ensureMblur(req));}for(const [key,s] of mblurJobs){if(used.has(s)||exportMblur?.state===s||!s.pending)continue;s.cancelled=true;mblurJobs.delete(key);inv('cancel_video_mblur',{job:s.job}).catch(e=>toast(cleanErr(e)));} }
+async function prepareExportMblur(req) { const state=ensureMblur(req,true);if(state.path)return;const abort=new AbortController();exportMblur={state,abort};progress(tr('mblurWork',{p:Math.round(state.p*100)}),state.p);try{await Promise.race([state.wait,new Promise(resolve=>abort.signal.addEventListener('abort',resolve,{once:true}))]);if(abort.signal.aborted)throw new Error('cancelled');if(!state.path)throw new Error(tr('mblurFail')+' · '+state.error);}finally{exportMblur=null;syncMblurJobs();} }
+TA.event.listen('video-mblur-progress',({payload:{job,p}})=>{const state=[...mblurJobs.values()].find(s=>s.job===job);if(!state)return;state.p=p;paintMblurStatus();if(exportMblur?.state===state&&!cancelled)progress(tr('mblurWork',{p:Math.round(p*100)}),p);});
+function setMotionBlur(it,settings) { if(!HAS_VISION_FLOW||!stabMedia(it))throw new Error(tr('aiPickVideo'));const old=mblurSettings(it.mblur),next=mblurSettings({...old,...settings});if(old.on===next.on&&old.strength===next.strength)return old;snapshot();it.mblur=next;const req=mblurRequest(it,media(it));if(req&&!offline.has(it.media))ensureMblur(req,true);syncMblurJobs();refresh();return next; }
+function mblurInspector(it) { const {on,strength}=mblurSettings(it.mblur);return `<div class="grp"><label class="sam-field"><input type="checkbox" data-mblur="on"${on?' checked':''}>${tr('mblurSec')}</label>${on?`<label class="f"><span>${tr('mblurStrength')}<output id="mblurStrength" aria-hidden="true">${strength.toFixed(2)}</output></span><input type="range" data-mblur="strength" min="0" max="1" step="0.01" value="${strength}"></label><div id="mblurStatus"></div>`:''}</div>`; }
+function paintMblurStatus(){const host=$('#mblurStatus'),it=item(sel);if(!host||!it)return;const req=mblurRequest(it,media(it)),s=req&&mblurState(req);if(!s){host.replaceChildren();return;}const pct=Math.round(s.p*100),bar=host.querySelector('[role=progressbar]');if(s.pending&&bar){bar.style.setProperty('--p',s.p);bar.setAttribute('aria-valuenow',pct);bar.querySelector('em').textContent=tr('mblurWork',{p:pct});return;}host.innerHTML=s.pending?`<div class="pxb insp" role="progressbar" aria-label="${tr('mblurSec')}" aria-valuenow="${pct}" style="--p:${s.p}"><i></i><em>${tr('mblurWork',{p:pct})}</em></div><button class="wide" data-mblur-cancel>${tr('cancel')}</button>`:s.path?`<p class="hint">${tr('mblurDone')}</p>`:`<p class="hint">${tr('mblurFail')} · ${esc(s.error||'')}</p><button class="wide" data-mblur-retry>${tr('stabRetry')}</button>`;}
+$('#inspBody').addEventListener('click',e=>{const it=item(sel);if(e.target.closest('[data-mblur-cancel]')&&it)setMotionBlur(it,{on:false});if(e.target.closest('[data-mblur-retry]')&&it){const req=mblurRequest(it,media(it));if(req){ensureMblur(req,true);paintMblurStatus();}}});
 let stabVidstab = null;
 let exportStab = null;
 const isStabMedia = (it, m) => m?.kind === 'video' && m.path && !m.angles && !it.audioOnly;
@@ -7517,6 +7570,7 @@ function syncStabJobs() {
     stabJobs.delete(key);
     inv('cancel_video_stab', { job: state.job }).catch(e => toast(cleanErr(e)));
   }
+  syncMblurJobs();
 }
 async function prepareExportStab(req) {
   const state = ensureStab(req, true);
@@ -9259,6 +9313,9 @@ async function doExport(source, settings, paths, queued = false) {
         const req = !offline.has(it.media) && stabRequest(it, m);
         if (req) await prepareExportStab(req);
         const stabilized = stabVisual(it, m);
+        const mbReq = !stabilized && !offline.has(it.media) && mblurRequest(it, m);
+        if (mbReq) await prepareExportMblur(mbReq);
+        const blurred = !stabilized && mblurVisual(it, m);
         let fill = !stabilized && fillState(it, m, true);
         if (fill) {
           if (fill.cancelled) fill = fillState(it, m, true, true);
@@ -9271,6 +9328,7 @@ async function doExport(source, settings, paths, queued = false) {
           } finally { exportFill = null; }
         }
         if (stabilized) visuals[it.id] = stabilized;
+        else if (blurred) visuals[it.id] = blurred;
         else if (!fill) {
           await upscaleState(it, m)?.wait;
           await depthState(it, m, project)?.wait;

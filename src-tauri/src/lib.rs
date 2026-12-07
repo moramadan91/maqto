@@ -1,4 +1,5 @@
 mod stabilize;
+mod mblur;
 mod depth;
 mod collect;
 mod scenes;
@@ -18,6 +19,7 @@ mod reframe;
 mod multicam_sync;
 mod record;
 mod bookmarks;
+mod flow;
 
 pub fn mcp_stdio() { mcp::serve_stdio() }
 
@@ -2173,8 +2175,8 @@ pub fn run() {
             translation::translation_run, translation::translation_cancel,
             piper::piper_ready, piper::piper_download, piper::piper_remove, piper::piper_cancel, piper::piper_synthesize,
             voice_clean::voice_clean_ready, voice_clean::voice_clean_download, voice_clean::voice_clean_remove, voice_clean::voice_clean_cancel,
-            probe, save_project, save_chapters, save_srt, save_png, save_timeline, read_timeline, open_project, recovery_path, work_begin, work_end, write_frame, export_run, loudness_measure, audio_fx, sync_multicam, speech_regions, stabilize::video_stab, stabilize::cancel_video_stab, proxy_render, write_work, read_lut, lut_library, lut_add, lut_remove, sfx_library, sfx_import, overlay_library,
-            cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, bg_export_begin, bg_export_progress, bg_export_end, speech_to_text, apple_sign_in, web_auth, passkey_register, passkey_assert, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw, build_flavor, bookmarks::bookmark_add
+            probe, save_project, save_chapters, save_srt, save_png, save_timeline, read_timeline, open_project, recovery_path, work_begin, work_end, write_frame, export_run, loudness_measure, audio_fx, sync_multicam, speech_regions, stabilize::video_stab, stabilize::cancel_video_stab, mblur::video_mblur, mblur::cancel_video_mblur, proxy_render, write_work, read_lut, lut_library, lut_add, lut_remove, sfx_library, sfx_import, overlay_library,
+            cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, bg_export_begin, bg_export_progress, bg_export_end, speech_to_text, apple_sign_in, web_auth, passkey_register, passkey_assert, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw, flow::flow_raw, build_flavor, bookmarks::bookmark_add
         ])
         .setup(|app| {
             #[cfg(all(target_os = "macos", feature = "mas"))]
