@@ -93,7 +93,7 @@
     "macOS": {
       "signingIdentity": "-",
       "minimumSystemVersion": "13.4",
-      "bundleVersion": "1.0.51",
+      "bundleVersion": "1.0.52",
       "infoPlist": "Info.plist",
       "files": {
         "Resources/maqto-doc.icns": "icons/doc/maqto-doc.icns"
