@@ -12,11 +12,15 @@ const tcode = t => `00:${pad(Math.floor(t / 60))}:${pad(Math.floor(t % 60))}:${p
 /* ---------- language: Arabic comes from the page, English from here ---------- */
 const EN = {
   skip: 'Skip to content', nDemos: 'What it does', nAI: 'AI Tools', newBadge: 'NEW', nClaude: 'Assistant', nInstall: 'Install', nFaq: 'FAQ', nGet: 'Free download',
-  tag: 'Completely free · Mac & Windows · no watermark',
+  tag: 'Completely free · Mac, Windows & iPhone · no watermark',
+  iphonePill: 'New · Maqto on iPhone', ios: 'Get it on iPhone', iosSub: 'App Store · free',
+  iphoneEye: 'New on the App Store', iphoneTitle: 'The same editor, in your pocket.',
+  iphoneLead: 'A real timeline, automatic Arabic captions, AI tools, filters and transitions, and high-quality export — all on iPhone, free.',
+  iphoneAlt1: 'Maqto on iPhone — home screen', iphoneAlt2: 'Edit text and Arabic captions', iphoneAlt3: 'AI tools', iphoneAlt4: 'Transitions', iphoneAlt5: 'Filters', iphoneAlt6: 'Export video in high quality',
   h1: 'Pro video editing, fluent in Arabic.',
   lead: 'Auto captions timed word by word, silence cutting with the assistant, 567 motions and 495 transitions, color, and export up to 4K. Free, and all on your computer.',
   mac: 'Download for Mac', macSub: 'Apple Silicon · M1 and later', win: 'Download for Windows', winSub: 'Windows 10 and 11 · 64-bit', ver: 'Version {v}',
-  numsAria: 'Library', n1: 'clip motions', n2: 'transitions', n3: 'filters', n4: 'effects', n5: 'animated icons', n6: 'text animations', n7: 'Google fonts', n8: 'HEVC export',
+  numsAria: 'Library', iphonePrev: 'Previous', iphoneNext: 'Next', n1: 'clip motions', n2: 'transitions', n3: 'filters', n4: 'effects', n5: 'animated icons', n6: 'text animations', n7: 'Google fonts', n8: 'HEVC export',
   dEye: 'See it working', dTitle: 'Creative features, free and open source.', pause: 'Pause motion', prev: 'Previous', next: 'Next', play: 'Play motion',
   d1: 'Auto captions, word by word.', d1p: 'One click turns speech into captions synced to the voice, and the spoken word lights up. It captions only the clips you pick, and one style applies to all of them.', d1c2: 'Every word timed', d1c3: 'On your computer',
   d2: '“Cut the silences.” Done.', d2p: 'Ask the assistant inside Maqto and it finds the pauses, cuts them and closes the gaps, so the video gets tighter. Every step undoes with Cmd/Ctrl+Z.', d2q: 'Cut the silences from the video', d2c1: 'With the assistant (Claude)', d2c2: 'Magnetic cuts', d2c3: 'One-key undo', d2r: '4 silences removed',
@@ -76,12 +80,16 @@ const EN = {
   endT: 'Try Maqto today.', endS: 'Free, no account needed, no watermark.', foot: 'Maqto · free, no ads', all: 'All versions', priv: 'Privacy', terms: 'Terms',
 };
 Object.assign(EN, {
-  dockAria: 'Sections', k1: 'Intro', k2: 'Demos', k3: 'Inside', k4: 'Features', k5: 'Assistant', k6: 'Install', k7: 'FAQ', k8: 'Export', k9: 'AI Tools',
+  dockAria: 'Sections', k1: 'Intro', k2: 'Demos', k3: 'Inside', k4: 'Features', k5: 'Assistant', k6: 'Install', k7: 'FAQ', k8: 'Export', k9: 'AI Tools', k10: 'iPhone',
   htx: 'Pro editing', htx2: 'fluent in Arabic',
   m13: 'Sound separation', m13p: 'Split any video\'s audio into 3 lanes: voice, music and sound effects, each on its own track. On your computer, no internet needed.',
 });
-const AR = { prev: 'السابق', next: 'التالي', ver: 'نسخة {v}', pause: 'وقّف الحركة', play: 'شغّل الحركة', copied: 'تم النسخ', numsAria: 'المكتبة', dockAria: 'الأقسام',
-  k1: 'البداية', k2: 'الديمو', k3: 'من جوه', k4: 'المميزات', k5: 'المساعد', k6: 'التثبيت', k7: 'أسئلة', k8: 'التحميل', k9: 'أدوات AI' };
+const AR = { prev: 'السابق', next: 'التالي', iphonePrev: 'السابق', iphoneNext: 'التالي', ver: 'نسخة {v}', pause: 'وقّف الحركة', play: 'شغّل الحركة', copied: 'تم النسخ', numsAria: 'المكتبة', dockAria: 'الأقسام',
+  k1: 'البداية', k2: 'الديمو', k3: 'من جوه', k4: 'المميزات', k5: 'المساعد', k6: 'التثبيت', k7: 'أسئلة', k8: 'التحميل', k9: 'أدوات AI', k10: 'آيفون',
+  tag: 'مجاني بالكامل · ماك وويندوز وآيفون · من غير علامة مائية', iphonePill: 'جديد · ماكتو على الآيفون', ios: 'حمّل للآيفون', iosSub: 'App Store · مجاني',
+  iphoneEye: 'جديد على App Store', iphoneTitle: 'نفس المونتاج، في جيبك.',
+  iphoneLead: 'تايملاين حقيقي، كابشن عربي تلقائي، أدوات ذكاء اصطناعي، فلاتر وانتقالات، وتصدير بجودة عالية — كله على الآيفون ومجاني.',
+  iphoneAlt1: 'ماكتو على الآيفون — الشاشة الرئيسية', iphoneAlt2: 'تحرير النصوص والكابشن بالعربية', iphoneAlt3: 'أدوات الذكاء الاصطناعي', iphoneAlt4: 'الانتقالات', iphoneAlt5: 'الفلاتر', iphoneAlt6: 'تصدير الفيديو بجودة عالية' };
 $$('[data-t]').forEach(el => (AR[el.dataset.t] ??= el.hasAttribute('data-html') ? el.innerHTML : el.textContent));
 const T = { ar: AR, en: EN };
 let lang = 'ar', version = '';
@@ -109,6 +117,12 @@ function applyLang() {
     if (el.classList.contains('split')) splitWords(el);
   });
   $$('[data-t-aria]').forEach(el => el.setAttribute('aria-label', d[el.dataset.tAria]));
+  $$('.iphone-strip img').forEach((img, i) => {
+    const panel = img.dataset.iosPanel;
+    img.src = `/assets/ios/${lang}-${panel}.jpg`;
+    img.alt = d[`iphoneAlt${i + 1}`];
+  });
+  $('#iphone').dataset.thumb = `/assets/ios/${lang}-1-hero.jpg`;
   $('.lang-t').textContent = lang === 'ar' ? 'English' : 'عربي';
   $('#lang').setAttribute('aria-label', lang === 'ar' ? 'English' : 'عربي');
   $('#pz span').textContent = paused ? d.play : d.pause;
@@ -118,7 +132,7 @@ function applyLang() {
 }
 function showVer() {
   $$('#download [data-v]').forEach(el => (el.textContent = version ? T[lang].ver.replace('{v}', version) : ''));
-  $('#dl2').innerHTML = $('#download').innerHTML.replace(/ id="(mac|win)"/g, '');
+  $('#dl2').innerHTML = $('#download').innerHTML.replace(/ id="(mac|win|ios)"/g, '');
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('.cp');
@@ -496,6 +510,55 @@ document.addEventListener('pointermove', e => {
 /* ---------- the dock: every section is a clip, your scroll is the playhead ---------- */
 const secs = $$('[data-clip]'), dock = $('#dock'), dtrack = $('.dk-track'), dph = $('.dk-ph'), dtc = $('.dk-tc');
 const RUNTIME = 96; // seconds the whole page "plays" for
+const iphoneViewport = $('.iphone-viewport'), iphoneStrip = $('.iphone-strip');
+const iphoneArrows = $$('[data-iphone-dir]');
+let iphoneDrag = null, iphoneDragged = false;
+function updateIphoneArrows() {
+  if (!iphoneViewport) return;
+  const max = Math.max(0, iphoneViewport.scrollWidth - iphoneViewport.clientWidth);
+  const x = iphoneViewport.scrollLeft, nextSign = rtl() ? -1 : 1;
+  iphoneArrows.forEach(button => {
+    const next = button.dataset.iphoneDir === '1';
+    const atEnd = next ? (nextSign > 0 ? x >= max - 2 : x <= -max + 2) : (nextSign > 0 ? x <= 2 : x >= -2);
+    button.disabled = max < 2 || atEnd;
+  });
+}
+iphoneArrows.forEach(button => button.addEventListener('click', () => {
+  const figure = $('figure', iphoneStrip), gap = parseFloat(getComputedStyle(iphoneStrip).columnGap) || 0;
+  const sign = rtl() ? -1 : 1;
+  iphoneViewport.scrollBy({ left: sign * (figure.getBoundingClientRect().width + gap) * Number(button.dataset.iphoneDir), behavior: 'smooth' });
+}));
+iphoneViewport.addEventListener('scroll', updateIphoneArrows, { passive: true });
+addEventListener('resize', updateIphoneArrows);
+iphoneViewport.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'mouse' || e.button !== 0) return;
+  iphoneDrag = { x: e.clientX, left: iphoneViewport.scrollLeft, id: e.pointerId };
+});
+iphoneViewport.addEventListener('pointermove', e => {
+  if (!iphoneDrag || e.pointerId !== iphoneDrag.id || !(e.buttons & 1)) return;
+  const dx = e.clientX - iphoneDrag.x;
+  if (Math.abs(dx) > 5) {
+    if (!iphoneDragged) {
+      iphoneDragged = true;
+      iphoneViewport.classList.add('dragging');
+      iphoneViewport.setPointerCapture(e.pointerId);
+    }
+    iphoneViewport.scrollLeft = iphoneDrag.left - dx;
+  }
+});
+const finishIphoneDrag = () => {
+  if (!iphoneDrag) return;
+  iphoneDrag = null;
+  iphoneViewport.classList.remove('dragging');
+  updateIphoneArrows();
+};
+iphoneViewport.addEventListener('pointerup', finishIphoneDrag);
+iphoneViewport.addEventListener('pointercancel', finishIphoneDrag);
+iphoneViewport.addEventListener('click', e => {
+  if (!iphoneDragged) return;
+  e.preventDefault(); e.stopPropagation(); iphoneDragged = false;
+}, true);
+updateIphoneArrows();
 let spans = [];
 function buildDock() {
   $$('.dk-clip, .dk-tr', dtrack).forEach(n => n.remove());

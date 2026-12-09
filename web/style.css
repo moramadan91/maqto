@@ -116,6 +116,28 @@ h3 { font-size: 21px; line-height: 1.35; }
 .btn:hover small { color: rgba(13,36,33,.75); }
 .dlc:first-child .btn { border-color: rgba(92,211,198,.5); }
 .ver { font-size: 12.5px; color: var(--mute); padding-inline: 6px; min-height: 1.5em; }
+.iphone-pill { margin-bottom: 12px; text-decoration: none; }
+.dl { align-items: stretch; }
+.iphone { overflow: hidden; padding-bottom: 96px; }
+.iphone-head { max-width: 760px; }
+.iphone-head .lead { margin-bottom: 24px; }
+.iphone-store { width: auto; }
+.iphone-ruler-row { display: flex; align-items: center; gap: 12px; margin-top: 54px; }
+.iphone-ruler { height: 18px; flex: 1; border-top: 1px solid var(--line2); background: repeating-linear-gradient(90deg, transparent 0 19px, var(--line2) 19px 20px, transparent 20px 99px, var(--line2) 99px 100px); }
+.iphone-controls { display: none; gap: 8px; }
+.iphone-viewport { position: relative; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; scroll-snap-type: x mandatory; cursor: grab; }
+.iphone-viewport::-webkit-scrollbar { display: none; }
+.iphone-viewport.dragging { scroll-snap-type: none; cursor: grabbing; }
+.iphone-strip { display: flex; flex-direction: row; gap: 12px; width: max-content; padding: 0 0 16px; }
+.iphone-strip figure { width: clamp(180px, 22vw, 260px); overflow: hidden; border: 1px solid var(--line2); border-radius: 18px; background: var(--bg2); scroll-snap-align: start; }
+.iphone-strip img { width: 100%; aspect-ratio: 640 / 1391; object-fit: cover; user-select: none; }
+.iphone-playhead { display: none; }
+@media (max-width: 899px) {
+  .iphone-strip figure { width: 70vw; max-width: 300px; }
+  .iphone-store { max-width: 100%; }
+}
+@media (min-width: 600px) and (max-width: 899px) { .dlc { width: calc((100% - 12px) / 2); } .dlc:nth-child(3) { width: 100%; } }
+@media (min-width: 900px) { .iphone-controls { display: flex; } }
 
 /* Studio Pro editor */
 .app-stage { margin-top: clamp(28px, 4vw, 52px); }
@@ -547,7 +569,12 @@ figure .shot { position: relative; border-radius: 12px; overflow: hidden; border
   body { font-size: 16px; padding-bottom: 80px; }
   .nav .chip.go { display: none; }
   .btn { min-width: 0; width: 100%; }
-  .dl, .dlc { width: 100%; }
+  .dl { width: 100%; }
+  .dlc { width: calc((100% - 12px) / 2); }
+  .dlc:nth-child(3) { width: 100%; }
+  .dlc .btn { padding: 12px; gap: 8px; font-size: 14px; }
+  .dlc .btn strong { font-size: 14px; }
+  .dlc .btn small { font-size: 11px; }
   .p-vis { min-height: 0; flex-direction: column; }
   .vis-mo, .vis-fx { flex-direction: row; gap: 14px; }
   .phone { width: 160px; }
@@ -563,6 +590,7 @@ figure .shot { position: relative; border-radius: 12px; overflow: hidden; border
   .dk-clip span { display: none; }
   .dk-clip.on span { display: block; padding-inline: 4px; font-size: 10px; }
 }
+@media (max-width: 390px) { .dlc { width: 100%; } }
 @media (prefers-reduced-motion: reduce) {
   .capw span { opacity: 1; transform: none; }
   .tag .dot { animation: none; }

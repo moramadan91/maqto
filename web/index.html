@@ -37,6 +37,7 @@
   <defs>
     <symbol id="i-mac" viewBox="0 0 24 24"><path d="M18 5a2 2 0 0 1 2 2v8.5a2 2 0 0 0 .2.9l1.1 2.1a1 1 0 0 1-.9 1.5H3.6a1 1 0 0 1-.9-1.5l1.1-2.1a2 2 0 0 0 .2-.9V7a2 2 0 0 1 2-2z"/><path d="M20 16H4"/></symbol>
     <symbol id="i-win" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="i-apple" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M16.37 12.54c.02 2.18 1.91 2.91 1.93 2.92-.02.05-.3 1.03-.99 2.04-.6.88-1.22 1.75-2.2 1.77-.96.02-1.27-.57-2.37-.57s-1.45.55-2.36.59c-.95.04-1.67-.95-2.28-1.83-1.24-1.8-2.18-5.09-.91-7.31.63-1.1 1.76-1.8 2.98-1.82.93-.02 1.81.63 2.38.63.57 0 1.64-.78 2.76-.66.47.02 1.79.19 2.64 1.44-.07.04-1.58.92-1.57 2.8ZM14.56 6.98c.49-.59.82-1.4.73-2.21-.7.03-1.55.47-2.06 1.05-.45.51-.85 1.33-.74 2.12.78.06 1.58-.4 2.07-.96Z"/></symbol>
     <symbol id="i-lang" viewBox="0 0 24 24"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></symbol>
     <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><path d="M8.1 8.1 12 12M20 4 8.1 15.9"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/></symbol>
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="M9.9 15.5a2 2 0 0 0-1.4-1.4l-6.1-1.6a.5.5 0 0 1 0-1l6.1-1.6a2 2 0 0 0 1.4-1.4l1.6-6.1a.5.5 0 0 1 1 0l1.6 6.1a2 2 0 0 0 1.4 1.4l6.1 1.6a.5.5 0 0 1 0 1l-6.1 1.6a2 2 0 0 0-1.4 1.4l-1.6 6.1a.5.5 0 0 1-1 0z"/></symbol>
@@ -67,12 +68,14 @@
   <!-- HERO -->
   <section class="hero" id="top" data-clip="k1" data-thumb="/assets/shots/s4.jpg">
     <div class="wrap">
-      <p class="tag"><b class="dot"></b><span data-t="tag">مجاني بالكامل · ماك وويندوز · من غير علامة مائية</span></p>
+      <p class="tag"><b class="dot"></b><span data-t="tag">مجاني بالكامل · ماك وويندوز وآيفون · من غير علامة مائية</span></p>
+      <a class="new-badge iphone-pill" href="#iphone" data-t="iphonePill">جديد · ماكتو على الآيفون</a>
       <h1 class="split" data-t="h1">مونتاج احترافي، بيتكلم عربي.</h1>
       <p class="lead" data-t="lead">كابشن تلقائي كلمة بكلمة، قص السكتات بالمساعد، 567 حركة و495 ترانزيشن، ألوان، وتصدير لحد 4K. ببلاش، وكله على جهازك.</p>
       <div class="dl" id="download">
         <div class="dlc"><a class="btn lg" id="mac" href="/get/mac"><svg aria-hidden="true"><use href="#i-mac"/></svg><span><strong data-t="mac">حمّل للماك</strong><small data-t="macSub">Apple Silicon · M1 وأحدث</small></span></a><p class="ver" data-v></p></div>
         <div class="dlc"><a class="btn lg" id="win" href="/get/win"><svg aria-hidden="true"><use href="#i-win"/></svg><span><strong data-t="win">حمّل للويندوز</strong><small data-t="winSub">Windows 10 و 11 · 64-bit</small></span></a><p class="ver" data-v></p></div>
+        <div class="dlc"><a class="btn lg" id="ios" href="https://apps.apple.com/app/id6842725294" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#i-apple"/></svg><span><strong data-t="ios">حمّل للآيفون</strong><small data-t="iosSub">App Store · مجاني</small></span></a></div>
       </div>
       <div class="app-stage">
         <div class="app" id="app" dir="ltr" aria-hidden="true">
@@ -202,6 +205,35 @@
       <span><b data-n="1950">1950</b><i data-t="n7">خط جوجل</i></span>
       <span><b>4K</b><i data-t="n8">تصدير HEVC</i></span>
     </div></div>
+  </section>
+
+  <section class="sec iphone" id="iphone" data-clip="k10" data-thumb="/assets/ios/ar-1-hero.jpg" data-tr="iris" aria-labelledby="iphoneT">
+    <div class="wrap">
+      <div class="iphone-head">
+        <p class="eyebrow"><span class="tcode" dir="ltr">00</span><span data-t="iphoneEye">جديد على App Store</span></p>
+        <h2 id="iphoneT" class="split" data-t="iphoneTitle">نفس المونتاج، في جيبك.</h2>
+        <p class="lead" data-t="iphoneLead">تايملاين حقيقي، كابشن عربي تلقائي، أدوات ذكاء اصطناعي، فلاتر وانتقالات، وتصدير بجودة عالية — كله على الآيفون ومجاني.</p>
+        <a class="btn lg iphone-store" href="https://apps.apple.com/app/id6842725294" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#i-apple"/></svg><span><strong data-t="ios">حمّل للآيفون</strong><small data-t="iosSub">App Store · مجاني</small></span></a>
+      </div>
+      <div class="iphone-ruler-row">
+        <div class="iphone-ruler" aria-hidden="true"></div>
+        <div class="iphone-controls" aria-label="iPhone screenshots">
+          <button class="chip lg arr" data-iphone-dir="-1" type="button" aria-label="السابق" data-t-aria="iphonePrev"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+          <button class="chip lg arr nx" data-iphone-dir="1" type="button" aria-label="التالي" data-t-aria="iphoneNext"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+        </div>
+      </div>
+      <div class="iphone-viewport">
+        <div class="iphone-strip">
+          <figure><img draggable="false" data-ios-panel="1-hero" src="/assets/ios/ar-1-hero.jpg" width="640" height="1391" loading="lazy" decoding="async" alt="ماكتو على الآيفون — الشاشة الرئيسية"></figure>
+          <figure><img draggable="false" data-ios-panel="2-text" src="/assets/ios/ar-2-text.jpg" width="640" height="1391" loading="lazy" decoding="async" alt="تحرير النصوص والكابشن بالعربية"></figure>
+          <figure><img draggable="false" data-ios-panel="3-ai" src="/assets/ios/ar-3-ai.jpg" width="640" height="1391" loading="lazy" decoding="async" alt="أدوات الذكاء الاصطناعي"></figure>
+          <figure><img draggable="false" data-ios-panel="4-trans" src="/assets/ios/ar-4-trans.jpg" width="640" height="1391" loading="lazy" decoding="async" alt="الانتقالات"></figure>
+          <figure><img draggable="false" data-ios-panel="5-filter" src="/assets/ios/ar-5-filter.jpg" width="640" height="1391" loading="lazy" decoding="async" alt="الفلاتر"></figure>
+          <figure><img draggable="false" data-ios-panel="6-export" src="/assets/ios/ar-6-export.jpg" width="640" height="1391" loading="lazy" decoding="async" alt="تصدير الفيديو بجودة عالية"></figure>
+        </div>
+        <i class="iphone-playhead" aria-hidden="true"></i>
+      </div>
+    </div>
   </section>
 
   <!-- FEATURE DEMOS: swipe sideways -->
