@@ -24,6 +24,7 @@ const L: usize = 529_200; // 12 s
 const STEP: usize = L / 3;
 pub const NAMES: [&str; 3] = ["dialogue", "music", "effects"];
 pub static STOP: AtomicBool = AtomicBool::new(false);
+static RUN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn model(app: &AppHandle) -> R<PathBuf> {
     Ok(app.path().app_data_dir().map_err(err)?.join("models").join("tiger-dnr.int8.onnx"))
@@ -311,8 +312,9 @@ fn separate(model: &std::path::Path, x: &[f32], mut progress: impl FnMut(f64)) -
 /// Source range [start, start+len] of `path` -> three mono WAVs (dialogue, music, effects). Cached by its inputs.
 #[tauri::command]
 pub async fn stems_make(app: AppHandle, path: String, start: f64, len: f64) -> R<Vec<String>> {
-    STOP.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
+        let _run = RUN_LOCK.lock().map_err(err)?;
+        STOP.store(false, Ordering::Relaxed);
         use std::hash::{Hash, Hasher};
         let mut hs = std::collections::hash_map::DefaultHasher::new();
         let mt = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok()).map(|t| format!("{t:?}")).unwrap_or_default();
@@ -352,8 +354,9 @@ pub async fn stems_raw(app: AppHandle, request: tauri::ipc::Request<'_>) -> R<ta
     if b.len() / 4 > SR * 600 { return Err("stems: input too long (max 10 minutes at 44.1 kHz mono)".into()); }
     let x: Vec<f32> = b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
     if x.is_empty() { return Err("stems: no audio".into()); }
-    STOP.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
+        let _run = RUN_LOCK.lock().map_err(err)?;
+        STOP.store(false, Ordering::Relaxed);
         let (n, border) = (x.len(), L - STEP);
         let acc = separate(&model(&app)?, &x, |p| { let _ = app.emit("progress", json!({ "label": "stems", "p": p })); })?;
         let mut out = Vec::with_capacity(3 * n * 4);

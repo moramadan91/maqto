@@ -16,12 +16,13 @@ impl Job {
  fn start(id:String)->R<Self>{ let mut j=JOBS.lock().unwrap(); if j.contains_key(&id){return Err("Motion blur job is already running".into())} let state=Arc::new(Mutex::new(StateJob::default())); j.insert(id.clone(),state.clone()); Ok(Self{id,state}) }
  fn check(&self)->R<()>{if self.state.lock().unwrap().cancelled{Err("cancelled".into())}else{Ok(())}}
  fn cancelled(&self)->bool{ self.state.lock().unwrap().cancelled }
- fn push_child(&self, child:Child){ self.state.lock().unwrap().children.push(child); }
+ fn push_child(&self, mut child:Child)->R<()>{ let mut s=self.state.lock().map_err(err)?; if s.cancelled { let _=child.kill(); return Err("cancelled".into()); } s.children.push(child); Ok(()) }
  fn take_children(&self)->Vec<Child>{ std::mem::take(&mut self.state.lock().unwrap().children) }
  fn report(&self, app:&AppHandle, p:f64){ let _=app.emit("video-mblur-progress",json!({"job":self.id,"p":p.clamp(0.0,1.0)})); }
 }
 impl Drop for Job { fn drop(&mut self){ JOBS.lock().unwrap().remove(&self.id); } }
 #[tauri::command] pub fn cancel_video_mblur(job:String){if let Some(s)=JOBS.lock().unwrap().get(&job).cloned(){let mut s=s.lock().unwrap();s.cancelled=true;for c in &mut s.children{let _=c.kill();}}}
+pub(crate) fn cleanup(){if let Ok(mut jobs)=JOBS.lock(){for (_,state) in jobs.drain(){if let Ok(mut s)=state.lock(){s.cancelled=true;for c in &mut s.children{let _=c.kill();}}}}}
 /// Inverse similarity transform for one blur sample: output pixel q samples
 /// source p = c + R(-rot) * (q - c - t). Precomputed per sample.
 struct Sample { cos: f64, sin: f64, tx: f64, ty: f64 }
@@ -72,8 +73,9 @@ fn vf_arg(tone: &Option<String>, rest: &str) -> String {
 /// Spawn ffmpeg with piped stdout/stderr; stderr is drained on a thread.
 fn spawn_piped(bin: &Path, args: &[String]) -> R<(Child, BufReader<std::process::ChildStdout>, std::thread::JoinHandle<String>)> {
  let mut child = background_command(bin).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(err)?;
- let stdout = BufReader::new(child.stdout.take().unwrap());
- let mut stderr = child.stderr.take().unwrap();
+ let Some(stdout) = child.stdout.take() else { let _=child.kill(); return Err("missing child stdout".into()) };
+ let Some(mut stderr) = child.stderr.take() else { let _=child.kill(); return Err("missing child stderr".into()) };
+ let stdout = BufReader::new(stdout);
  let log = std::thread::spawn(move || { let mut s = String::new(); let _ = stderr.read_to_string(&mut s); s });
  Ok((child, stdout, log))
 }
@@ -93,7 +95,7 @@ fn read_frame(r: &mut impl Read, buf: &mut [u8]) -> R<bool> {
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 fn render(job: &Job, app: &AppHandle, req: &Request, source: &serde_json::Value, duration: f64, out: &PathBuf) -> R<()> {
  let r = render_inner(job, app, req, source, duration, out);
- for mut c in job.take_children() { let _ = c.kill(); let _ = c.wait(); }
+ for mut c in job.take_children() { let _ = c.kill(); }
  r
 }
 #[cfg(any(target_os = "ios", target_os = "macos"))]
@@ -113,7 +115,7 @@ fn render_inner(job: &Job, app: &AppHandle, req: &Request, source: &serde_json::
   "-map".into(), "0:V:0".into(), "-an".into(), "-sn".into(), "-dn".into(),
   "-vf".into(), vf, "-c:v".into(), "rawvideo".into(), "-pix_fmt".into(), "rgba".into(), "-f".into(), "rawvideo".into(), "pipe:1".into()];
  let (dec, mut dec_out, dec_log) = spawn_piped(&bin, &a_args)?;
- job.push_child(dec);
+ job.push_child(dec)?;
  // Stream in chunks of 24 new frames with 1-frame overlap; only ~25 small frames in memory.
  let est = ((duration * fps).round() as usize).max(1);
  let mut motions: Vec<(f64, f64, f64)> = vec![];
@@ -169,9 +171,10 @@ fn render_inner(job: &Job, app: &AppHandle, req: &Request, source: &serde_json::
  }
  e_args.push(out.to_string_lossy().into_owned());
  let mut enc = background_command(&bin).args(&e_args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(err)?;
- let mut ein = enc.stdin.take().unwrap();
- let eout = BufReader::new(enc.stdout.take().unwrap());
- let mut eerr = enc.stderr.take().unwrap();
+ let Some(mut ein) = enc.stdin.take() else { let _=enc.kill(); return Err("missing encoder stdin".into()) };
+ let Some(eout) = enc.stdout.take() else { let _=enc.kill(); return Err("missing encoder stdout".into()) };
+ let Some(mut eerr) = enc.stderr.take() else { let _=enc.kill(); return Err("missing encoder stderr".into()) };
+ let eout = BufReader::new(eout);
  let elog = std::thread::spawn(move || { let mut s = String::new(); let _ = eerr.read_to_string(&mut s); s });
  let job_id = job.id.clone();
  let app_b = app.clone();
@@ -183,8 +186,8 @@ fn render_inner(job: &Job, app: &AppHandle, req: &Request, source: &serde_json::
    }
   }
  });
- job.push_child(fdec);
- job.push_child(enc);
+ job.push_child(fdec)?;
+ job.push_child(enc)?;
  let ffl = w * h * 4;
  let mut frame = vec![0u8; ffl];
  let mut idx = 0usize;
@@ -230,7 +233,7 @@ pub async fn video_mblur(app:AppHandle,srv:State<'_,Arc<MediaServer>>,request:Re
   let source_key=media_source_key(&request.path)?;if request.source_key.as_ref().is_some_and(|k|*k!=source_key){return Err("Source changed".into())}
   let source=probe_one(&request.path)?;if source["kind"]!="video"{return Err("Expected video".into())}
   let strength=request.strength;let key=proxy_hash(("mblur-v1",&source_key,(strength*1000.0).round() as u16,&request.tone_map));let dir=app.path().app_data_dir().map_err(err)?.join("mblur");let out=dir.join(format!("{key}.mp4"));
-  if !out.is_file(){let _guard=loop{job.check()?;match LOCK.try_lock(){Ok(g)=>break g,Err(std::sync::TryLockError::WouldBlock)=>std::thread::sleep(Duration::from_millis(50)),Err(e)=>return Err(err(e))}};if !out.is_file(){fs::create_dir_all(&dir).map_err(err)?;let duration=source["dur"].as_f64().unwrap_or(0.0);render(&job,&app,&request,&source,duration,&out)?;
+  if !out.is_file(){let _guard=loop{job.check()?;match LOCK.try_lock(){Ok(g)=>break g,Err(std::sync::TryLockError::WouldBlock)=>std::thread::sleep(Duration::from_millis(50)),Err(e)=>return Err(err(e))}};if !out.is_file(){fs::create_dir_all(&dir).map_err(err)?;let duration=source["dur"].as_f64().unwrap_or(0.0);let tmp=out.with_extension(format!("{}.part.mp4", std::process::id()));let result=render(&job,&app,&request,&source,duration,&tmp);if result.is_ok(){if let Err(e)=fs::rename(&tmp,&out){let _=fs::remove_file(&tmp);return Err(err(e));}}else{let _=fs::remove_file(&tmp);result?;}
   }}job.check()?;if media_source_key(&request.path)?!=source_key{return Err("Source changed".into())}let path=out.to_string_lossy().into_owned();srv.allow(&path);let _=app.emit("video-mblur-progress",json!({"job":job.id,"p":1}));Ok(json!({"path":path}))
  }).await.map_err(err)?
 }

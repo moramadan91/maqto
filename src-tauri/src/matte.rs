@@ -26,7 +26,7 @@ fn model(app: &AppHandle, kind: &Option<String>) -> R<PathBuf> {
 
 #[tauri::command]
 pub fn matte_ready(app: AppHandle, kind: Option<String>) -> R<bool> {
-    Ok(model(&app, &kind)?.exists())
+    Ok(model(&app, &kind)?.is_file())
 }
 
 #[tauri::command]

@@ -1408,6 +1408,30 @@
   const srcLen = it => hasCurve(it) ? it.curve.src : it.dur * num(it.speed, 1);
   // Seconds into the source (from it.in) at local time lt, and back.
   const srcAt = (it, lt) => hasCurve(it) ? it.curve.src * uAtF(it.curve, lt / it.dur) : lt * num(it.speed, 1);
+  function captionSourcePlacement(clips, mediaId, start, end, hint, currentStart = 0) {
+    const candidates = clips.filter(c => c.media === mediaId && num(c.in, 0) < end && num(c.in, 0) + srcLen(c) > start);
+    const hinted = candidates.find(c => c.id === hint && num(c.in, 0) <= start && num(c.in, 0) + srcLen(c) >= end);
+    if (hinted) candidates.splice(candidates.indexOf(hinted), 1), candidates.unshift(hinted);
+    else candidates.sort((a, b) => Math.abs(a.start - currentStart) - Math.abs(b.start - currentStart));
+    const clip = candidates[0];
+    if (!clip) return null;
+    const a = Math.max(start, num(clip.in, 0)), b = Math.min(end, num(clip.in, 0) + srcLen(clip));
+    if (!(b > a)) return null;
+    const inverse = source => { const target = source - num(clip.in, 0); let lo = 0, hi = clip.dur; for (let n = 0; n < 32; n++) { const mid = (lo + hi) / 2; if (srcAt(clip, mid) < target) lo = mid; else hi = mid; } return (lo + hi) / 2; };
+    return { clip, sourceStart: a, sourceEnd: b, timelineStart: clip.start + inverse(a), timelineEnd: clip.start + inverse(b) };
+  }
+  function captionSplitSource(src, sourceCut) {
+    if (!src) return null;
+    const cut = num(src.t, 0) + sourceCut;
+    return { left: { ...src, e: cut }, right: { ...src, t: cut } };
+  }
+  function captionCopySource(src, idMap) { return src && idMap.has(src.c) ? { ...src, c: idMap.get(src.c) } : null; }
+  function captionRangeDisposition(opening, editedText, hasPoolMediaClip, hasAnyMediaClip) {
+    if (editedText) return 'detach';
+    if (opening || (!hasPoolMediaClip && hasAnyMediaClip)) return 'keep';
+    return 'delete';
+  }
+  function captionStamp(items) { return new Map(items.filter(i => i.src).map(i => [i.id, JSON.stringify([i.start, i.dur])])); }
   function filmstripTiles(width, height, aspect, left = 0, right = width) {
     const tileWidth = Math.max(1, height * aspect);
     const count = Math.ceil(width / tileWidth);
@@ -1614,7 +1638,7 @@
       if (head >= cutEps) { next.fadeIn = next.afIn = 0; delete next.trans; }
       if (tail >= cutEps) next.fadeOut = next.afOut = 0;
       if (clip.words) {
-        next.words = next.words.filter(w => w.s >= -cutEps && w.s < next.dur);
+        next.words = next.words.filter(w => w.e > -cutEps && w.s < next.dur).map(w => ({ ...w, s: Math.max(0, w.s), e: Math.min(next.dur, w.e) }));
         next.text = next.words.map(w => w.w).join(' ');
       }
       return next;
@@ -1647,6 +1671,7 @@
       if (clip.kf) next.kf = { ...clip.kf };
       shiftTimes(next, d);
     }
+    trimTranscript(next);
     if (hasCurve(clip)) next.curve = head ? subCurve(clip, d, clip.dur) : subCurve(clip, 0, next.dur);
     return next;
   }
@@ -2443,7 +2468,7 @@
       meta.bitrate > 50_000_000);
   }
 
-  const api = { pinAlphaExpr, validPin, rgb2hsl, curveLut, curvesFilter, qualWeight, rgb2lab, lab2rgb, labStats, reinhardGainOffset, matchCurves, multicamTime, cutIndex, recordCut, switchSegment, cutsToSegments, multicamAngle, multicamClips, expandMulticam, needsProxy, FX, FX_CAT, FXG, FXG0, fxgGLSL, fxOf, fxVals, fxChain, TR_MOVE, trSub, trVal, BLEND_FF, TRANS, GLT, TR_SLIDE, TR_DIP, TR_GEQ, ease3, easeExpr, transClip, transIn, transOut, transWindow, hasKey, keyUV, MASKS, MASK_DEF, hasMask, drawMask, num, clamp, CURVES, curveSpeed, curveDur, uAtF, fAtU, hasCurve, srcLen, srcAt, filmstripTiles, filmstripSourceTime, filmstripFrameIndex, filmstripSampleStep, ltAt, rateAt, subCurve, EASE, VA_IN, VA_OUT, VA_LOOP, RICH, vaFx, richSegs, segFrames, hasVa, vaDelta, withVa, bakeVa, PRESETS, grade, HSL_BANDS, LOOKS, LUT_N, hasColor, colorFn, curveFn, parseCube, sampleLut, bakeLut, cubeText, colorKey, srcCrop, logoBox, layout, fadeAlpha, audioFade, voiceSettings, fxKey, projectDur, markerTitle, normalizeMarkers, youtubeChapters, groupSpan, SOCIAL_EXPORT_PRESETS, exportPresetSettings, upscaleEstimate, upscale4k, snapshotExport, scaleProject, parseWhisper, groupWords, trkAt, trkExpr, pwExpr, VIS_KF, KF, kfVal, volumeAt, DUCK_DEFAULTS, duckGainKeys, writeDuckKeys, speechTimelineRegions, hasKf, animAt, shiftTimes };
+  const api = { captionSourcePlacement, captionSplitSource, captionCopySource, captionRangeDisposition, captionStamp, pinAlphaExpr, validPin, rgb2hsl, curveLut, curvesFilter, qualWeight, rgb2lab, lab2rgb, labStats, reinhardGainOffset, matchCurves, multicamTime, cutIndex, recordCut, switchSegment, cutsToSegments, multicamAngle, multicamClips, expandMulticam, needsProxy, FX, FX_CAT, FXG, FXG0, fxgGLSL, fxOf, fxVals, fxChain, TR_MOVE, trSub, trVal, BLEND_FF, TRANS, GLT, TR_SLIDE, TR_DIP, TR_GEQ, ease3, easeExpr, transClip, transIn, transOut, transWindow, hasKey, keyUV, MASKS, MASK_DEF, hasMask, drawMask, num, clamp, CURVES, curveSpeed, curveDur, uAtF, fAtU, hasCurve, srcLen, srcAt, filmstripTiles, filmstripSourceTime, filmstripFrameIndex, filmstripSampleStep, ltAt, rateAt, subCurve, EASE, VA_IN, VA_OUT, VA_LOOP, RICH, vaFx, richSegs, segFrames, hasVa, vaDelta, withVa, bakeVa, PRESETS, grade, HSL_BANDS, LOOKS, LUT_N, hasColor, colorFn, curveFn, parseCube, sampleLut, bakeLut, cubeText, colorKey, srcCrop, logoBox, layout, fadeAlpha, audioFade, voiceSettings, fxKey, projectDur, markerTitle, normalizeMarkers, youtubeChapters, groupSpan, SOCIAL_EXPORT_PRESETS, exportPresetSettings, upscaleEstimate, upscale4k, snapshotExport, scaleProject, parseWhisper, groupWords, trkAt, trkExpr, pwExpr, VIS_KF, KF, kfVal, volumeAt, DUCK_DEFAULTS, duckGainKeys, writeDuckKeys, speechTimelineRegions, hasKf, animAt, shiftTimes };
   const KEY_CODES = {
     Space: 'Space', Backspace: 'Delete', Delete: 'Delete', Escape: 'Escape', Home: 'Home', End: 'End',
     ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown',

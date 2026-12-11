@@ -427,6 +427,8 @@ function restore(from, to) {
   if (!from.length) return;
   to.push(JSON.stringify(P));
   P = JSON.parse(from.pop());
+  captionClipStamp = captionClipSignature();
+  captionItemStamps = S.captionStamp(P.items.filter(i => isText(i)));
   dirty = true;
   syncSettings();
   refresh();
@@ -1408,7 +1410,7 @@ function pxStatus(it) {
   return { ready: false, p: g && g.key === key ? g.p : 0 };
 }
 const pxLabel = s => s.ready ? tr('pxReady') : tr('pxPrep').replace('{p}', Math.round(s.p * 100));
-const pxBar = (it, cls) => { const s = pxStatus(it); return s ? `<div class="pxb ${cls}${s.ready ? ' done' : ''}" data-pxbar="${it.id}" style="--p:${s.p}"><i></i><em>${pxLabel(s)}</em></div>` : ''; };
+const pxBar = (it, cls) => { const s = pxStatus(it); return s ? `<div class="pxb ${cls}${s.ready ? ' done' : ''}" data-pxbar="${esc(it.id)}" style="--p:${num(s.p, 0)}"><i></i><em>${pxLabel(s)}</em></div>` : ''; };
 function pxPaint(id) {
   const s = pxStatus(item(id));
   for (const el of document.querySelectorAll(`[data-pxbar="${id}"]`)) {
@@ -1731,6 +1733,7 @@ const voiceError = e => cleanErr(e) === 'voice_clean_missing' ? tr('voiceMissing
 const stopVoice = job => job && inv('voice_clean_cancel', { job }).catch(e => toast(cleanErr(e)));
 function ensureDn(it, m = media(it)) {
   const id = fxId(it, m), fx = S.fxKey(it);
+  const project = P;
   if (!dnOk.has(id)) {
     const voice = fx.startsWith('voice:');
     const state = voice ? { job: uid(), p: 0, listeners: new Set() } : null;
@@ -1739,6 +1742,7 @@ function ensureDn(it, m = media(it)) {
       voiceErrors.delete(id);
     }
     dnOk.set(id, inv('audio_fx', { path: m.path, fx, job: state?.job }).then(path => {
+      if (P !== project || media(it, project) !== m || item(it.id) !== it) return path;
       dnReady.set(id, path); needsDraw = true; return path;
     }, e => {
       dnOk.delete(id);
@@ -1749,7 +1753,7 @@ function ensureDn(it, m = media(it)) {
     }));
     if (state) paintVoiceClean();
   }
-  return dnOk.get(id).then(path => { (m.fx ??= {})[fx] = path; return path; });
+  return dnOk.get(id).then(path => { if (P === project && media(it, project) === m && item(it.id) === it) (m.fx ??= {})[fx] = path; return path; });
 }
 TA.event.listen('voice-clean-progress', ({ payload: { job, p } }) => {
   const state = [...voiceJobs.values()].find(s => s.job === job);
@@ -1937,16 +1941,16 @@ function releaseElementAudio(el) {
   state.key = undefined;
   state.params = null;
 }
-function elementAudioFx(el, it, mute) {
+function elementAudioFx(el, it, mute, boost = false) {
   let state = el._audioFx;
   if (mute && !state) return null;
   if (!AC || !hasSound(media(it))) {
     releaseElementAudio(el);
     return null;
   }
-  const key = it.audioFx ? it.id + ':' + JSON.stringify(it.audioFx) : '';
+  const key = it.audioFx ? it.id + ':' + JSON.stringify(it.audioFx) : boost ? it.id + ':gain' : '';
   if (state?.key === key) return state.params ? state : null;
-  const params = S.audioFxParams(it.audioFx);
+  const params = S.audioFxParams(it.audioFx) || (boost ? {} : null);
   if (!params) {
     if (state) {
       releaseElementAudio(el);
@@ -2231,8 +2235,9 @@ function driveEl(el, it, silent) {
     const rate = warm ? 0.0625 : !el._px && S.hasCurve(it) ? +Math.pow(1.15, Math.round(Math.log(sp) / Math.log(1.15))).toFixed(3) : sp, mute = silent || !!it.muted || fast || wa || (!on && !warm); // warming: unmuted at volume 0, so the sound path is already open at the cut
     if (Math.abs(el.playbackRate - rate) > 1e-3) el.playbackRate = rate;
     if (el.muted !== mute) el.muted = mute;
-    const fx = elementAudioFx(el, it, mute);
-    const vol = on ? clamp(S.volumeAt(it, lt) * S.audioFade(it, lt), 0, fx?.params ? 2 : 1) : 0;
+    const requestedVol = on ? clamp(S.volumeAt(it, lt) * S.audioFade(it, lt), 0, 2) : 0;
+    const fx = elementAudioFx(el, it, mute, requestedVol > 1);
+    const vol = Math.min(requestedVol, fx?.params ? 2 : 1);
     if (fx) fx.g.gain.value = mute ? 0 : clipFxGain(fx, vol, !el._proxy && media(it).audioChannels === 1);
     const nativeVol = fx ? 1 : vol;
     if (Math.abs(el.volume - nativeVol) > 0.005) el.volume = nativeVol;
@@ -3869,7 +3874,7 @@ function laneBtns(x) {
 function trBoxes(its) {
   return its.filter(b => b.trans && (S.GLT.includes(b.trans.id) || S.TRANS.includes(b.trans.id))).map(b => {
     const T = S.transIn(P, b);
-    return T ? `<b class="trn trbox" data-trn="${b.id}" title="${tr('tr_' + T.id)}" style="left:calc(${b.start - T.d / 2}px * var(--pps));width:calc(${T.d}px * var(--pps))"><i class="e l"></i>${icon('arrow-right-left')}<i class="e r"></i></b>` : '';
+    return T ? `<b class="trn trbox" data-trn="${esc(b.id)}" title="${esc(tr('tr_' + String(T.id)))}" style="left:calc(${num(b.start, 0) - num(T.d, 0) / 2}px * var(--pps));width:calc(${num(T.d, 0)}px * var(--pps))"><i class="e l"></i>${icon('arrow-right-left')}<i class="e r"></i></b>` : '';
   }).join('');
 }
 $('#rows').addEventListener('pointerdown', e => {
@@ -3977,7 +3982,7 @@ function waveHtml(it) {
     return to > from && (a[2] === 'ducked' || b[2] === 'ducked')
       ? `<rect class="duck-region" x="${from}" width="${to - from}" height="1"/>` : '';
   }).join('');
-  return `<svg class="wf" viewBox="0 0 ${dur} 1" preserveAspectRatio="none">${dips}${wave}${line}</svg><div class="vl"${keys?.length ? ` data-vkf="${it.id}"` : ''} style="top:${volGripTop(v)}" title="${Math.round(v * 100)}%"></div>`;
+  return `<svg class="wf" viewBox="0 0 ${num(dur, 0)} 1" preserveAspectRatio="none">${dips}${wave}${line}</svg><div class="vl"${keys?.length ? ` data-vkf="${esc(it.id)}"` : ''} style="top:${esc(volGripTop(v))}" title="${Math.round(v * 100)}%"></div>`;
 }
 function volDrag(e, it) {
   e.stopPropagation();
@@ -4211,18 +4216,18 @@ function renderTimeline() {
   }
   ppsVar();
   $('#rows').style.width = $('#ruler').style.width = `calc(${width / pps}px * var(--pps))`;
-  $('#heads').innerHTML = rows.map(({ track: x, tall }) => `<div class="head${tall}${x.locked ? ' locked' : ''}" data-track="${x.id}" title="${tr('dragTrack')}"><i style="background:${TRACK_COLOR[x.kind]}"></i><em>${esc(trackLabel(x))}</em>${laneBtns(x)}</div>`).join('');
+  $('#heads').innerHTML = rows.map(({ track: x, tall }) => `<div class="head${tall}${x.locked ? ' locked' : ''}" data-track="${esc(x.id)}" title="${tr('dragTrack')}"><i style="background:${TRACK_COLOR[x.kind]}"></i><em>${esc(trackLabel(x))}</em>${laneBtns(x)}</div>`).join('');
   $('#rows').innerHTML = rows.map(({ track: x, clipsOnLane, tall }) => {
     const blocks = clipsOnLane.map(it => {
       const kind = it.compound ? 'group' : kindOf(it);
       const strip = tall && hasFilmstrip(it);
       const body = it.compound ? `<span>${icon('layers')}${esc(it.name)}</span>` :
-        `<div class="h l"></div>${S.transIn(P, it) && !S.GLT.includes(it.trans.id) ? `<b class="trn" data-trn="${it.id}" title="${tr('tr_' + it.trans.id)}">${icon('arrow-right-left')}</b>` : ''}
+        `<div class="h l"></div>${S.transIn(P, it) && !S.GLT.includes(it.trans.id) ? `<b class="trn" data-trn="${esc(it.id)}" title="${esc(tr('tr_' + String(it.trans.id)))}">${icon('arrow-right-left')}</b>` : ''}
         ${!media(it)?.angles && hasSound(media(it)) ? waveHtml(it) : ''}<span${strip ? ` class="filmstrip-label" dir="${LANG === 'ar' ? 'rtl' : 'ltr'}"` : ''}>${clipLabel(it)}</span>${multicamBoundaries(it)}${sceneTicks(it)}
         ${kfTimes(it).filter(x => x >= 0 && x <= it.dur).map(x => `<i class="kfd" data-kt="${x}" style="left:calc(${x}px * var(--pps))"></i>`).join('')}${pxBar(it, 'tl')}<div class="h r"></div>`;
-      return `<div class="clip k-${kind}${it.clipBelow ? ' clipbelow' : ''}${strip ? ' filmstrip-clip' : ''}${isSel(it.id) ? ' sel' : ''}${it.hidden ? ' off' : ''}"${it.clipBelow ? ` title="${esc(tr('clipBelow'))}"` : ''} data-id="${it.id}" style="left:calc(${it.start}px * var(--pps));width:max(4px, calc(${it.dur}px * var(--pps)))">${body}</div>`;
+      return `<div class="clip k-${kind}${it.clipBelow ? ' clipbelow' : ''}${strip ? ' filmstrip-clip' : ''}${isSel(it.id) ? ' sel' : ''}${it.hidden ? ' off' : ''}"${it.clipBelow ? ` title="${esc(tr('clipBelow'))}"` : ''} data-id="${esc(it.id)}" style="left:calc(${num(it.start, 0)}px * var(--pps));width:max(4px, calc(${num(it.dur, 0)}px * var(--pps)))">${body}</div>`;
     }).join('');
-    return `<div class="row${tall}${x.id === 'v1' ? ' main' : ''}${x.locked ? ' locked' : ''}" data-track="${x.id}">${blocks}${trBoxes(clipsOnLane)}</div>`;
+    return `<div class="row${tall}${x.id === 'v1' ? ' main' : ''}${x.locked ? ' locked' : ''}" data-track="${esc(x.id)}">${blocks}${trBoxes(clipsOnLane)}</div>`;
   }).join('');
   laneGap();
   resetFilmstripClips(clips);
@@ -4713,7 +4718,7 @@ function renderRuler(width) {
   const step = renderRuler.step = rulerStep();
   let ticks = '';
   for (let s = 0; s * pps < width; s += step) ticks += `<div class="tick" style="left:calc(${s}px * var(--pps))">${fmt(s).replace(/:00$/, '')}</div>`;
-  ticks += P.markers.map((m, i) => `<button type="button" class="mk" data-mk="${i}" title="${esc(markerName(m))}" aria-label="${esc(markerName(m))}" style="left:calc(${m.time}px * var(--pps));--marker-color:${markerColor(m.color)}"></button>`).join('');
+  ticks += P.markers.map((m, i) => `<button type="button" class="mk" data-mk="${i}" title="${esc(markerName(m))}" aria-label="${esc(markerName(m))}" style="left:calc(${num(m.time, 0)}px * var(--pps));--marker-color:${markerColor(m.color)}"></button>`).join('');
   $('#ruler').innerHTML = ticks;
 }
 // One variable carries the zoom: every clip, tick and keyframe is placed as seconds x --pps.
@@ -4880,11 +4885,12 @@ function splitAt(all) {
 function splitItems(ok, at = t) {
   for (const it of ok) {
     const cut = at - it.start, b = JSON.parse(JSON.stringify(it));
-    b.id = uid(); b.start = at; b.dur = it.dur - cut; b.fadeIn = 0;
+    b.id = uid(); b.start = at; b.dur = it.dur - cut; b.fadeIn = 0; b.afIn = 0; delete b.trans;
     S.shiftTimes(b, cut);
     if (sourceBound(it)) b.in = num(it.in, 0) + S.srcAt(it, cut);
+    if (it.src) { const halves = S.captionSplitSource(it.src, S.srcAt(it, cut)); it.src = halves.left; b.src = halves.right; }
     if (S.hasCurve(it)) { b.curve = S.subCurve(it, cut, it.dur); it.curve = S.subCurve(it, 0, cut); }
-    it.dur = cut; it.fadeOut = 0;
+    it.dur = cut; it.fadeOut = 0; it.afOut = 0;
     S.trimTranscript(it); S.trimTranscript(b);
     if (it.words) {
       const w = it.words;
@@ -4902,16 +4908,26 @@ function trimTo(side) {
   const ok = targetsAtPlayhead().filter(it => t - it.start > min && it.start + it.dur - t > min);
   if (!ok.length) return toast(tr('cutHint'));
   snapshot();
+  const rippleCuts = magnet && !openGrp ? ok.filter(i => i.track === 'v1').map(i => side === 'left' ? [i.start, t] : [t, i.start + i.dur]) : [];
   for (const it of ok) {
     const cut = t - it.start;
-    if (side === 'right') { if (S.hasCurve(it)) it.curve = S.subCurve(it, 0, cut); it.dur = cut; continue; }
+    if (side === 'right') { if (S.hasCurve(it)) it.curve = S.subCurve(it, 0, cut); it.dur = cut; it.fadeOut = 0; it.afOut = 0; S.trimTranscript(it); continue; }
     if (sourceBound(it)) it.in = num(it.in, 0) + S.srcAt(it, cut);
     if (S.hasCurve(it)) it.curve = S.subCurve(it, cut, it.dur);
-    if (it.words) it.words = it.words.filter(x => x.s >= cut).map(x => ({ ...x, s: x.s - cut, e: x.e - cut }));
+    if (it.words) { it.words = it.words.filter(x => x.s >= cut).map(x => ({ ...x, s: x.s - cut, e: x.e - cut })); it.text = it.words.map(x => x.w).join(' '); }
+    it.fadeIn = 0; it.afIn = 0; delete it.trans;
     S.shiftTimes(it, cut);
     it.start = t;
-    it.dur -= cut;
+    it.dur -= cut; S.trimTranscript(it);
   }
+  if (rippleCuts.length) P.markers = P.markers.map(m => {
+    let shift = 0, time = m.time;
+    for (const [a, b] of rippleCuts.sort((x, y) => x[0] - y[0])) {
+      if (time > a && time < b) return { ...m, time: a - shift };
+      if (time >= b) shift += b - a;
+    }
+    return shift ? { ...m, time: Math.max(0, time - shift) } : m;
+  });
   if (magnet && !openGrp && ok.some(i => i.track === 'v1')) { pack(); const s = item(sel); if (s && side === 'left') seek(s.start); }
   refresh();
 }
@@ -4959,6 +4975,14 @@ function removeSel() {
   if (!its.size) return;
   const compound = selectedGroups().length;
   snapshot();
+  if (!compound && [...its].some(i => i.track === 'v1')) P.markers = P.markers.map(m => {
+    let shift = 0, point = m.time;
+    for (const i of [...its].filter(i => i.track === 'v1').sort((a, b) => a.start - b.start)) {
+      if (point > i.start && point < i.start + i.dur) return { ...m, time: i.start - shift };
+      if (point >= i.start + i.dur) shift += i.dur;
+    }
+    return shift ? { ...m, time: Math.max(0, m.time - shift) } : m;
+  });
   P.items = P.items.filter(i => !its.has(i));
   setSelection([]);
   if (!compound && !openGrp && [...its].some(i => i.track === 'v1')) pack();
@@ -5075,7 +5099,74 @@ function mirrorSel() {
 }
 
 let binSig = '';
+let cachePruneAt = 0;
+let captionClipStamp = '';
+let captionItemStamps = new Map();
+let captionOpenGuard = false;
+function captionClipSignature() {
+  return JSON.stringify(P.items.filter(i => !isText(i)).map(i => [i.id, i.start, i.dur, i.in, i.speed, i.track]));
+}
+function syncCaptions(force = false, opening = false) {
+  const protectDeletes = opening || captionOpenGuard;
+  captionOpenGuard = opening;
+  const allClips = P.items.filter(i => !isText(i));
+  const clips = allClips.filter(i => media(i) && (media(i).kind === 'audio' || media(i).hasAudio || media(i).angles && media(i).audioAngle != null));
+  const signature = captionClipSignature();
+  const clipChanged = force || signature !== captionClipStamp;
+  if (!clipChanged && !P.items.some(i => isText(i) && i.src && JSON.stringify([i.start, i.dur]) !== captionItemStamps.get(i.id))) return;
+  for (const cap of [...P.items].filter(i => isText(i) && (i.src || (i.track?.startsWith('c') && i.words?.length)))) {
+    if (lockedTrack(cap.track)) { if (cap.src) captionItemStamps.set(cap.id, JSON.stringify([cap.start, cap.dur])); continue; }
+    const oldStamp = captionItemStamps.get(cap.id), movedByUser = !!cap.src && oldStamp && JSON.stringify([cap.start, cap.dur]) !== oldStamp;
+    if (!cap.src) {
+      const overlaps = clips.filter(c => c.start < cap.start + cap.dur && cap.start < c.start + c.dur);
+      if (overlaps.length !== 1) continue;
+      const c = overlaps[0], a = Math.max(cap.start, c.start), b = Math.min(cap.start + cap.dur, c.start + c.dur);
+      cap.src = { m: c.media, t: num(c.in, 0) + S.srcAt(c, a - c.start), e: num(c.in, 0) + S.srcAt(c, b - c.start), c: c.id };
+    } else if (movedByUser) {
+      const c = clips.find(x => x.start <= cap.start + cap.dur / 2 && cap.start + cap.dur / 2 < x.start + x.dur);
+      if (c) cap.src = { m: c.media, t: num(c.in, 0) + S.srcAt(c, clamp(cap.start - c.start, 0, c.dur)), e: num(c.in, 0) + S.srcAt(c, clamp(cap.start + cap.dur - c.start, 0, c.dur)), c: c.id };
+    }
+    const src = cap.src;
+    const editedText = cap.text !== (cap.words || []).map(w => w.w).join(' ');
+    const placement = S.captionSourcePlacement(clips, src.m, src.t, src.e, src.c, cap.start);
+    const c = placement?.clip;
+    if (!placement) {
+      const sourcePoolExists = clips.some(x => x.media === src.m);
+      const sourceClipExists = allClips.some(x => x.media === src.m);
+      const disposition = S.captionRangeDisposition(protectDeletes, editedText, sourcePoolExists, sourceClipExists);
+      if (disposition === 'detach') delete cap.src;
+      else if (disposition === 'delete') P.items = P.items.filter(i => i !== cap);
+      continue;
+    }
+    const { sourceStart: a, sourceEnd: b } = placement;
+    const oldText = cap.text, autoText = cap.words && oldText === cap.words.map(w => w.w).join(' ');
+    if (cap.words && !editedText) {
+      const kept = cap.words.flatMap(w => {
+        const ws = src.t + num(w.s, 0), we = src.t + num(w.e, 0), x = Math.max(ws, a), y = Math.min(we, b);
+        return y > x ? [{ ...w, s: x - a, e: y - a }] : [];
+      });
+      cap.words = kept;
+      if (!kept.length) {
+        if (editedText) delete cap.src;
+        else P.items = P.items.filter(i => i !== cap);
+        continue;
+      }
+      if (autoText) cap.text = kept.map(w => w.w).join(' ');
+    }
+    cap.start = placement.timelineStart; cap.dur = Math.max(0.01, placement.timelineEnd - placement.timelineStart);
+    src.t = a; src.e = b; src.c = c.id;
+  }
+  captionClipStamp = signature;
+  captionItemStamps = S.captionStamp(P.items.filter(i => isText(i)));
+}
 function refresh() {
+  syncCaptions();
+  if (performance.now() - cachePruneAt > 5000) {
+    cachePruneAt = performance.now();
+    for (const map of [tails, heads]) for (const key of map.keys()) if (!item(key.split('|')[0])) map.delete(key);
+    const urls = new Set(Object.values(P.media).map(m => urlOf(m)));
+    for (const key of imgs.keys()) if (!urls.has(key)) imgs.delete(key);
+  }
   syncStabJobs();
   if (depthTask && (depthTask.project !== P || item(depthTask.item.id) !== depthTask.item)) stopDepth(depthTask);
   if (depthPicker && (depthPicker.project !== P || item(sel) !== depthPicker.item || depthPicker.item.hidden)) endDepthPick();
@@ -6333,7 +6424,7 @@ function editTextInline(it) {
   fit();
   ta.focus(); ta.select();
   let snapped = false;
-  ta.oninput = () => { if (!snapped) { snapshot(); snapped = true; } it.text = ta.value; fit(); };
+  ta.oninput = () => { if (!snapped) { snapshot(); snapped = true; } it.text = ta.value; dirty = true; fit(); };
   const done = keep => {
     if (editId !== it.id) return;
     editId = null;
@@ -6714,7 +6805,7 @@ function renderBin() {
     const th = m.angles ? icon('layers') : m.kind === 'video' ? `<video src="${url}#t=0.5" muted preload="metadata"></video>`
       : m.kind === 'image' ? `<img src="${url}">` : icon('music');
     const proxyBadge = S.needsProxy(m, 'always') ? '<span class="proxy-badge" role="img" hidden>P</span>' : '';
-    return `<div class="mi${binSel.has(id) ? ' sel' : ''}" data-mid="${id}" title="${esc(m.path)}"><div class="th">${th}${proxyBadge}<span class="du">${m.dur ? fmt(m.dur) : tr('image')}</span>${binSceneTicks(m)}<span class="sc-st" hidden></span>${used.has(id) ? `<span class="used" title="${tr('inUse')}">${icon('check')}</span>` : ''}<button class="add" data-add title="${tr('addToTl')}">${icon('plus')}</button><button class="del" data-del title="${tr('del')}">${icon('trash-2')}</button></div><div class="nm">${esc(m.name)}</div></div>`;
+    return `<div class="mi${binSel.has(id) ? ' sel' : ''}" data-mid="${esc(id)}" title="${esc(m.path)}"><div class="th">${th}${proxyBadge}<span class="du">${m.dur ? fmt(m.dur) : tr('image')}</span>${binSceneTicks(m)}<span class="sc-st" hidden></span>${used.has(id) ? `<span class="used" title="${tr('inUse')}">${icon('check')}</span>` : ''}<button class="add" data-add title="${tr('addToTl')}">${icon('plus')}</button><button class="del" data-del title="${tr('del')}">${icon('trash-2')}</button></div><div class="nm">${esc(m.name)}</div></div>`;
   }).join('');
   $('#binAll').innerHTML = icon('check');
   paintBinSel();
@@ -7063,6 +7154,9 @@ function saveMulticam(angles, audioAngle, clips) {
     const anchor = clips.find(it => P.tracks.find(x => x.id === it.track)?.kind === kind);
     const it = { id: uid(), media: mid, track: anchor?.track ?? (kind === 'video' ? 'v1' : 'a1'),
       start: Math.min(...clips.map(it => it.start)), dur, in: 0, speed: 1, volume: 1, cuts: [{ t: 0, angle: defaultAngle }] };
+    for (const cap of P.items.filter(x => isText(x) && x.src && clips.some(old => old.id === x.src.c))) {
+      cap.src = { ...cap.src, m: mid, c: it.id, t: cap.start - it.start, e: cap.start + cap.dur - it.start };
+    }
     P.items = P.items.filter(i => !clips.includes(i));
     it.track = freeLaneAbove([it], null, []);
     addTimelineItem(it, clips[0].grp);
@@ -7512,6 +7606,7 @@ async function freezeFrame() {
   if (!mid) return;
   snapshot();
   const len = 3, cut = t - it.start;
+  if (it.track === 'v1' && magnet && !openGrp) P.markers = P.markers.map(m => ({ ...m, time: m.time >= t ? m.time + len : m.time }));
   if (cut > 1 / P.fps && it.dur - cut > 1 / P.fps) splitItems([it]);
   const fr = JSON.parse(JSON.stringify(it));
   Object.assign(fr, { id: uid(), media: mid, start: t, dur: len, in: 0, speed: 1, fadeIn: 0, fadeOut: 0, volume: 0 });
@@ -7690,7 +7785,8 @@ async function importMedia() {
   const r = await TA.dialog.open({ multiple: true, filters: [{ name: 'Media', extensions: MEDIA_EXT }] });
   grantAccess(r);
   if (!r) return;
-  addToBin(await inv('probe', { paths: Array.isArray(r) ? r : [r] }));
+  try { addToBin(await inv('probe', { paths: Array.isArray(r) ? r : [r] })); }
+  catch (e) { toast(cleanErr(e)); }
 }
 TA.webviewWindow.getCurrentWebviewWindow().onDragDropEvent(async e => {
   const p = e.payload;
@@ -7698,7 +7794,7 @@ TA.webviewWindow.getCurrentWebviewWindow().onDragDropEvent(async e => {
   group?.classList.toggle('drop', p.type === 'enter' || p.type === 'over');
   if (ws && p.type === 'drop' && p.paths.length) {
     revealPanel('media');
-    addToBin(await inv('probe', { paths: p.paths }));
+    try { addToBin(await inv('probe', { paths: p.paths })); } catch (e) { toast(cleanErr(e)); }
   }
 });
 
@@ -9485,9 +9581,11 @@ async function autoCaptions() {
     groups.forEach((g, i) => {
       const next = groups[i + 1];
       const end = next && next.start - g.end < 0.5 ? next.start : g.end + 0.25;
+      const sourceClip = pick.find(c => g.start < c.start + c.dur && g.end > c.start);
+      const src = sourceClip ? { m: sourceClip.media, t: num(sourceClip.in, 0) + S.srcAt(sourceClip, clamp(g.start - sourceClip.start, 0, sourceClip.dur)), e: num(sourceClip.in, 0) + S.srcAt(sourceClip, clamp(g.end - sourceClip.start, 0, sourceClip.dur)), c: sourceClip.id } : undefined;
       addTimelineItem({
-        id: uid(), type: 'text', track: 'c1', start: g.start, dur: Math.max(0.2, end - g.start), text: g.text,
-        words: g.words.map(w => ({ w: w.w, s: w.s - g.start, e: w.e - g.start })),
+        id: uid(), type: 'text', track: 'c1', start: g.start, dur: Math.max(0.2, end - g.start), text: g.text, ...(src ? { src } : {}),
+        words: g.words.map(w => sourceClip && src ? ({ w: w.w, s: S.srcAt(sourceClip, clamp(w.s - sourceClip.start, 0, sourceClip.dur)) + num(sourceClip.in, 0) - src.t, e: S.srcAt(sourceClip, clamp(w.e - sourceClip.start, 0, sourceClip.dur)) + num(sourceClip.in, 0) - src.t }) : ({ w: w.w, s: w.s - g.start, e: w.e - g.start })),
         style: { ...style }, x: 0.5, y: 0.72, anim: 'none', out: 'none', loop: 'none',
       }, group);
     });
@@ -10239,18 +10337,18 @@ async function save(as) {
   grantAccess(f);
   if (!f) return;
   if (!/\.(maqto|kadr)$/.test(f)) f += '.maqto';
-  try { await inv('save_project', { path: f, json: JSON.stringify(P) }); } catch (e) { return toast(tr('error') + ': ' + cleanErr(e)); }
+  const js = JSON.stringify(P);
+  try { saveChain = saveChain.catch(() => {}).then(() => inv('save_project', { path: f, json: js })); await saveChain; } catch (e) { return toast(tr('error') + ': ' + cleanErr(e)); }
   projectPath = f;
   recent.add(f); recent.snap(f);
-  dirty = false;
-  lastAuto = JSON.stringify(P);
+  if (JSON.stringify(P) === js) { dirty = false; lastAuto = js; }
   clearRecovery();
   refresh();
   toast(tr('saved'));
 }
 // Autosave: a project with a file is written to it ~2s after each change; untitled work goes to a
 // recovery file that reopens on the next launch (crash, force quit, power cut).
-let lastAuto = '', recPath = null, autoBusy = false;
+let lastAuto = '', recPath = null, autoBusy = false, saveChain = Promise.resolve(), openGeneration = 0;
 const clearRecovery = () => lsSet('kadr.recovery', 0);
 async function autosave() {
   if (!MEDIA_BASE || autoBusy || cancelProTrim) return;
@@ -10260,16 +10358,18 @@ async function autosave() {
   autoBusy = true;
   try {
     if (projectPath) {
-      await inv('save_project', { path: projectPath, json: js });
+      saveChain = saveChain.catch(() => {}).then(() => inv('save_project', { path: projectPath, json: js }));
+      await saveChain;
       recent.snap(projectPath);
       if (JSON.stringify(P) === js) { dirty = false; $('#pname').textContent = $('#pname').textContent.replace(/ •$/, ''); }
     } else {
       recPath = recPath || await inv('recovery_path');
-      await inv('save_project', { path: recPath, json: js });
+      saveChain = saveChain.catch(() => {}).then(() => inv('save_project', { path: recPath, json: js }));
+      await saveChain;
       recent.snap('recovery');
       lsSet('kadr.recovery', 1);
     }
-    lastAuto = js;
+    if (JSON.stringify(P) === js) lastAuto = js;
   } catch (e) { /* try again on the next tick */ } finally { autoBusy = false; }
 }
 setInterval(autosave, 2000);
@@ -10340,17 +10440,24 @@ async function open() {
 }
 async function openPath(f, asked) {
   if (!asked && dirty && !(await TA.dialog.ask(tr('unsaved'), { kind: 'warning' }))) return;
+  const generation = ++openGeneration;
   let r;
   try { r = await inv('open_project', { path: f }); } catch (e) { return toast(tr('error') + ': ' + cleanErr(e)); }
+  if (generation !== openGeneration) return;
   setPlaying(false);
   P = Object.assign(newProject(), r.project);
   projectPath = f;
   recent.add(f);
   openGrp = null; setSelection([]); t = 0; dirty = false;
-  lastAuto = JSON.stringify(P); clearRecovery();
+  clearRecovery();
   undoStack.length = redoStack.length = 0;
   offline = new Set(r.missingIds);
+  captionClipStamp = '';
+  captionItemStamps = new Map();
+  captionOpenGuard = false;
+  syncCaptions(true, true);
   syncSettings();
+  lastAuto = JSON.stringify(P);
   refresh();
   if (offline.size) relinkDialog();
 }
@@ -10395,7 +10502,7 @@ function relinkDialog() {
   const box = $('#mBox');
   box.onclick = box.ondblclick = null;
   box.innerHTML = `<h3>${tr('relinkTitle')}</h3><p class="hint">${tr('relinkHint', { n: list.length })}</p>
-    <div class="relink-list">${list.map(m => `<div class="relink-row"><span dir="ltr"><b>${esc(m.name || S.baseName(m.path))}</b><small>${esc(m.path)}</small></span><button type="button" data-locate="${m.id}">${tr('relinkLocate')}</button></div>`).join('')}</div>
+    <div class="relink-list">${list.map(m => `<div class="relink-row"><span dir="ltr"><b>${esc(m.name || S.baseName(m.path))}</b><small>${esc(m.path)}</small></span><button type="button" data-locate="${esc(m.id)}">${tr('relinkLocate')}</button></div>`).join('')}</div>
     <div class="acts"><button type="button" id="rlSearch">${tr('relinkSearch')}</button><button type="button" class="primary" id="rlClose">${tr('relinkLater')}</button></div>`;
   $('#modal').hidden = false;
   const done = n => { n && toast(tr('relinked', { n })); offline.size ? relinkDialog() : hideModal(); };
@@ -10651,10 +10758,17 @@ function insertCopies(data, at, duplicate) {
   snapshot();
   const { start } = S.groupSpan(data.items), ids = new Set(), groups = new Map(), tracks = new Map(), placed = [];
   const clips = JSON.parse(JSON.stringify(data.items));
+  const copiedIds = new Map(clips.map(b => [b.id, uid()]));
   for (const [id, m] of Object.entries(data.media)) if (m && !P.media[id]) P.media[id] = JSON.parse(JSON.stringify(m));
   const single = clips.length === 1 && !Object.keys(data.groups).length;
   for (const b of clips) {
-    b.id = uid();
+    const oldId = b.id;
+    b.id = copiedIds.get(oldId);
+    if (b.src) {
+      const copiedSource = S.captionCopySource(b.src, copiedIds);
+      if (copiedSource) b.src = copiedSource;
+      else delete b.src;
+    }
     b.start = at + (b.start - start);
     if (!openGrp && data.groups[b.grp]) {
       if (!groups.has(b.grp)) {

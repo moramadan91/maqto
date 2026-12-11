@@ -124,6 +124,8 @@ pub fn cancel_video_stab(job: String) {
     }
 }
 
+pub(crate) fn cleanup() { if let Ok(mut jobs)=JOBS.lock(){ for (_,state) in jobs.drain(){ if let Ok(mut s)=state.lock(){ s.cancelled=true; if let Some(c)=s.child.as_mut(){let _=c.kill();} } } } }
+
 fn vidstab_available(bin: &Path) -> R<bool> {
     VIDSTAB.get_or_init(|| {
         let output = command(bin).args(["-hide_banner", "-filters"]).output().map_err(err)?;

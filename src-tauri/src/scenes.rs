@@ -100,6 +100,8 @@ pub fn scenes_cancel(job: String) {
     if let Some(run) = run { run.cancel(); }
 }
 
+pub(crate) fn cleanup(){ if let Ok(active)=ACTIVE.lock(){ if let Some((_,run))=active.as_ref(){run.cancel();} } }
+
 #[derive(Deserialize)]
 pub struct Request {
     path: String,

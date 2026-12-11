@@ -114,20 +114,22 @@ pub fn is_permission_error(stderr: &str) -> bool {
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" { fn CGPreflightScreenCaptureAccess() -> bool; fn CGRequestScreenCaptureAccess() -> bool; }
 
-struct Active { child: Child, files: Vec<RecFile> }
+struct Active { child: Option<Child>, files: Vec<RecFile> }
 #[derive(Default)]
 pub struct Recorder(Mutex<Option<Active>>);
 
 impl Recorder {
+    pub fn cleanup(&self) { if let Ok(mut slot)=self.0.lock(){ if let Some(a)=slot.as_mut(){if let Some(c)=a.child.as_mut(){let _=c.kill();}} } }
     /// Asks ffmpeg to finish its files, and kills it only if it does not exit in time.
     pub fn finish(&self) -> R<Vec<RecFile>> {
         let Some(mut a) = self.0.lock().unwrap().take() else { return Ok(vec![]) };
-        if let Some(mut i) = a.child.stdin.take() { let _ = i.write_all(b"q\n"); }
+        let Some(mut child) = a.child.take() else { return Err("recording is starting".into()) };
+        if let Some(mut i) = child.stdin.take() { let _ = i.write_all(b"q\n"); }
         let end = Instant::now() + Duration::from_secs(10);
-        while a.child.try_wait().ok().flatten().is_none() {
+        while child.try_wait().ok().flatten().is_none() {
             if Instant::now() > end {
-                let _ = a.child.kill();
-                let _ = a.child.wait();
+                let _ = child.kill();
+                let _ = child.wait();
                 // a killed ffmpeg never wrote the mp4/m4a moov atom, so the files are probably unplayable
                 let paths: Vec<_> = a.files.iter().map(|f| f.path.to_string()).collect();
                 return Err(format!("ffmpeg did not finish in time and was stopped; the recordings are likely unplayable and were not imported. Files kept on disk: {}", paths.join(", ")));
@@ -175,12 +177,12 @@ pub async fn record_start(app: AppHandle, state: State<'_, Recorder>, opts: Opts
     std::fs::create_dir_all(&dir).map_err(err)?;
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let stem = format!("recording-{secs}");
-    if state.0.lock().unwrap().is_some() { return Err("already recording".into()); }
     #[cfg(target_os = "macos")]
     if opts.screen.is_some() && !unsafe { CGPreflightScreenCaptureAccess() } {
         unsafe { CGRequestScreenCaptureAccess(); }
         return Err("permission: screen".into());
     }
+    { let mut slot=state.0.lock().map_err(err)?; if slot.is_some(){return Err("already recording".into())} *slot=Some(Active{child:None,files:vec![]}); }
     let started = tauri::async_runtime::spawn_blocking(move || -> R<Active> {
         // the hardware encoder is tried first on macOS; if ffmpeg dies right away without a permission error, retry in software
         for hw in if cfg!(target_os = "macos") { vec![true, false] } else { vec![false] } {
@@ -197,11 +199,12 @@ pub async fn record_start(app: AppHandle, state: State<'_, Recorder>, opts: Opts
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-            if child.try_wait().map_err(err)?.is_none() { return Ok(Active { child, files }); }
+            if child.try_wait().map_err(err)?.is_none() { return Ok(Active { child:Some(child), files }); }
         }
         Err("recording could not start".into())
-    }).await.map_err(err)??;
-    *state.0.lock().unwrap() = Some(started);
+    }).await;
+    let started = match started { Ok(result)=>result, Err(e)=>Err(err(e)) };
+    match started { Ok(started)=>*state.0.lock().map_err(err)?=Some(started), Err(e)=>{if let Ok(mut slot)=state.0.lock(){*slot=None;} return Err(e)} }
     Ok(())
 }
 

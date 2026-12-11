@@ -84,3 +84,5 @@ pub fn assistant_stop(job: String) {
     #[cfg(not(feature = "mas"))]
     if let Some(mut c) = RUNNING.lock().unwrap().as_mut().and_then(|m| m.remove(&job)) { let _ = c.kill(); let _ = c.wait(); }
 }
+
+pub(crate) fn cleanup(){ #[cfg(not(feature="mas"))] if let Ok(mut running)=RUNNING.lock(){ if let Some(map)=running.as_mut(){ for (_,mut child) in map.drain(){let _=child.kill();} } } }

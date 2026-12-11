@@ -4,7 +4,6 @@
 //! Range support and CORS, on loopback only, behind a random token.
 use std::collections::HashSet;
 use std::fs::File;
-use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -17,14 +16,20 @@ pub struct MediaServer {
 }
 
 pub fn random_token() -> String {
-    let mut out = String::new();
-    for i in 0..2u64 {
+    let mut bytes = [0u8; 16];
+    #[cfg(unix)]
+    let got = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).is_ok();
+    #[cfg(not(unix))]
+    let got = false;
+    if !got { // no OS random file (Windows, or a broken sandbox): legacy hash fallback instead of panicking
+        use std::hash::{BuildHasher, Hasher};
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
         h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
-        h.write_u64(i ^ std::process::id() as u64);
-        out.push_str(&format!("{:016x}", h.finish()));
+        h.write_u64(std::process::id() as u64);
+        bytes[..8].copy_from_slice(&h.finish().to_le_bytes());
+        h.write_u64(1); bytes[8..].copy_from_slice(&h.finish().to_le_bytes());
     }
-    out
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn decode(s: &str) -> Option<String> {

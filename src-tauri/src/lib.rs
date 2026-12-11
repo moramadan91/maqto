@@ -592,9 +592,9 @@ fn run_job(state: &AppState, bin: &Path, args: &[String], on_line: impl Fn(&str)
     let _job = state.job_lock.try_lock().map_err(|_| "another job is running")?;
     let mut child = command(bin).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().map_err(|e| format!("{}: {e}", bin.display()))?;
-    let out = child.stdout.take().unwrap();
-    let errp = child.stderr.take().unwrap();
-    *state.job.lock().unwrap() = Some(child);
+    let Some(out) = child.stdout.take() else { let _=child.kill(); return Err("missing child stdout".into()) };
+    let Some(errp) = child.stderr.take() else { let _=child.kill(); return Err("missing child stderr".into()) };
+    match state.job.lock() { Ok(mut slot)=>*slot=Some(child), Err(e)=>{ let mut child=child; let _=child.kill(); return Err(err(e)); } }
     let on_line = Arc::new(on_line);
     let f2 = on_line.clone();
     let err_buf = Arc::new(Mutex::new(String::new()));
@@ -622,10 +622,10 @@ fn run_job(state: &AppState, bin: &Path, args: &[String], on_line: impl Fn(&str)
         on_line(&l);
     }
     t_err.join().ok();
-    let status = state.job.lock().unwrap().take().map(|mut c| c.wait());
+    let status = state.job.lock().map_err(err)?.take().map(|mut c| c.wait());
     match status {
-        Some(Ok(s)) if s.success() => Ok(std::mem::take(&mut *err_buf.lock().unwrap())),
-        Some(Ok(_)) => Err(tail(&err_buf.lock().unwrap())),
+        Some(Ok(s)) if s.success() => Ok(std::mem::take(&mut *err_buf.lock().map_err(err)?)),
+        Some(Ok(_)) => Err(tail(&err_buf.lock().map_err(err)?)),
         Some(Err(e)) => Err(err(e)),
         None => Err("cancelled".into()),
     }
@@ -636,10 +636,11 @@ fn cancel(state: State<AppState>) {
     stems::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
     #[cfg(all(target_os = "macos", feature = "mas"))]
     state.whisper_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-    if let Some(mut c) = state.job.lock().unwrap().take() {
+    if let Ok(mut slot) = state.job.lock() { if let Some(mut c) = slot.take() {
         let _ = c.kill();
-        let _ = c.wait();
-    }
+    }}
+    if let Ok(mut jobs) = PX_JOBS.lock() { for (_, slot) in jobs.drain() { if let Ok(mut slot) = slot.lock() { if let Some(mut c) = slot.take() { let _ = c.kill(); } } } }
+    if let Ok(mut active) = state.media_proxy.lock() { if let Some(job) = active.as_mut() { job.cancelled = true; if let Some(child) = job.child.as_mut() { let _ = child.kill(); } } }
 }
 
 fn probe_one(p: &str) -> R<Value> {
@@ -1030,11 +1031,12 @@ async fn proxy_render(app: AppHandle, srv: State<'_, Arc<MediaServer>>, args: Ve
             let mut a: Vec<String> = args.into_iter().map(|x| if x == "__OUT__" { t.clone() } else { x }).collect();
             a.splice(0..0, ["-progress".to_string(), "pipe:1".to_string(), "-nostats".to_string()]);
             let mut child = command(&sidecar("ffmpeg")).args(&a).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(err)?;
-            let (so, mut se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+            let Some(so) = child.stdout.take() else { let _=child.kill(); return Err("missing child stdout".into()) };
+            let Some(mut se) = child.stderr.take() else { let _=child.kill(); return Err("missing child stderr".into()) };
             let slot = Arc::new(Mutex::new(Some(child)));
             if let Some(j) = &job {
-                if let Some(old) = PX_JOBS.lock().unwrap().insert(j.clone(), slot.clone()) {
-                    if let Some(mut c) = old.lock().unwrap().take() { let _ = c.kill(); }
+                if let Some(old) = PX_JOBS.lock().map_err(err)?.insert(j.clone(), slot.clone()) {
+                    if let Some(mut c) = old.lock().map_err(err)?.take() { let _ = c.kill(); }
                 }
             }
             let errs = std::thread::spawn(move || { let mut s = String::new(); let _ = se.read_to_string(&mut s); s });
@@ -1044,9 +1046,9 @@ async fn proxy_render(app: AppHandle, srv: State<'_, Arc<MediaServer>>, args: Ve
                     if tot > 0.0 { let _ = a2.emit("pxprog", json!({ "job": j, "p": (us / 1e6 / tot).clamp(0.0, 0.99) })); }
                 }
             }
-            let child = slot.lock().unwrap().take();
+            let child = slot.lock().map_err(err)?.take();
             if let Some(j) = &job {
-                let mut jobs = PX_JOBS.lock().unwrap();
+                let mut jobs = PX_JOBS.lock().map_err(err)?;
                 if jobs.get(j).is_some_and(|s| Arc::ptr_eq(s, &slot)) { jobs.remove(j); }
             }
             let Some(mut child) = child else { let _ = std::fs::remove_file(&tmp); return Err("cancelled".into()) };
@@ -1064,7 +1066,7 @@ async fn proxy_render(app: AppHandle, srv: State<'_, Arc<MediaServer>>, args: Ve
 /// Stop the proxy render running for a clip (its curve changed again).
 #[tauri::command]
 fn proxy_cancel(job: String) {
-    if let Some(s) = PX_JOBS.lock().unwrap().remove(&job) { if let Some(mut c) = s.lock().unwrap().take() { let _ = c.kill(); } }
+    if let Ok(mut jobs) = PX_JOBS.lock() { if let Some(s) = jobs.remove(&job) { if let Ok(mut slot) = s.lock() { if let Some(mut c) = slot.take() { let _ = c.kill(); } } } }
 }
 
 struct MediaProxyJob {
@@ -1159,11 +1161,12 @@ fn delete_media_proxies(app: AppHandle, state: State<AppState>, path: Option<Str
 }
 
 fn encode_media_proxy(app: &AppHandle, job: &Mutex<Option<MediaProxyJob>>, args: &[String], duration: f64, id: &str) -> R<()> {
-    let mut active = job.lock().unwrap();
-    let active_job = active.as_mut().unwrap();
+    let mut active = job.lock().map_err(err)?;
+    let active_job = active.as_mut().ok_or("cancelled")?;
     if active_job.cancelled { return Err("cancelled".into()); }
     let mut child = command(&sidecar("ffmpeg")).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(err)?;
-    let (stdout, mut stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let Some(stdout) = child.stdout.take() else { let _=child.kill(); return Err("missing child stdout".into()) };
+    let Some(mut stderr) = child.stderr.take() else { let _=child.kill(); return Err("missing child stderr".into()) };
     active_job.child = Some(child);
     drop(active);
     let stderr = std::thread::spawn(move || {
@@ -1179,9 +1182,9 @@ fn encode_media_proxy(app: &AppHandle, job: &Mutex<Option<MediaProxyJob>>, args:
         }
     }
     let log = stderr.join().unwrap_or_default();
-    let mut active = job.lock().unwrap();
-    let active_job = active.as_mut().unwrap();
-    let status = active_job.child.take().unwrap().wait().map_err(err)?;
+    let mut active = job.lock().map_err(err)?;
+    let active_job = active.as_mut().ok_or("cancelled")?;
+    let status = active_job.child.take().ok_or("cancelled")?.wait().map_err(err)?;
     if active_job.cancelled { return Err("cancelled".into()); }
     if status.success() { Ok(()) } else { Err(tail(&log)) }
 }
@@ -1193,7 +1196,7 @@ async fn make_proxy(app: AppHandle, srv: State<'_, Arc<MediaServer>>, path: Stri
     let out = media_proxy_path(&dir, &path, &source_key, high);
     {
         let state = app.state::<AppState>();
-        let mut active = state.media_proxy.lock().unwrap();
+        let mut active = state.media_proxy.lock().map_err(err)?;
         if active.is_some() { return Err("another media proxy is running".into()); }
         *active = Some(MediaProxyJob { id: job.clone(), path: path.clone(), cancelled: false, child: None });
     }
@@ -1231,8 +1234,8 @@ async fn make_proxy(app: AppHandle, srv: State<'_, Arc<MediaServer>>, path: Stri
             }
             Ok(())
         })();
-        let mut active = state.media_proxy.lock().unwrap();
-        let cancelled = active.take().unwrap().cancelled;
+        let mut active = state.media_proxy.lock().map_err(err)?;
+        let cancelled = active.take().is_none_or(|job| job.cancelled);
         let result = if cancelled { Err("cancelled".into()) } else {
             result.and_then(|()| if cached { Ok(()) } else { std::fs::rename(&tmp, &out).map_err(err) })
         };
@@ -1246,10 +1249,10 @@ async fn make_proxy(app: AppHandle, srv: State<'_, Arc<MediaServer>>, path: Stri
 
 #[tauri::command]
 fn cancel_media_proxy(state: State<AppState>, job: String) {
-    if let Some(active) = state.media_proxy.lock().unwrap().as_mut().filter(|a| a.id == job) {
+    if let Ok(mut active) = state.media_proxy.lock() { if let Some(active) = active.as_mut().filter(|a| a.id == job) {
         active.cancelled = true;
         if let Some(child) = &mut active.child { let _ = child.kill(); }
-    }
+    }}
 }
 
 /// FFmpeg's raw stdout for motion tracking and timeline thumbnails.
@@ -1740,9 +1743,13 @@ fn dev_log(msg: String) {
     if cfg!(debug_assertions) { eprintln!("[web] {msg}"); }
 }
 
-fn cleanup(st: &AppState) {
-    if let Some(mut c) = st.job.lock().unwrap().take() { let _ = c.kill(); }
-    for (_, d) in st.dirs.lock().unwrap().drain() { let _ = std::fs::remove_dir_all(d); }
+fn cleanup(st: &AppState, recorder: &record::Recorder) {
+    if let Ok(mut slot) = st.job.lock() { if let Some(mut c) = slot.take() { let _ = c.kill(); } }
+    if let Ok(mut jobs) = PX_JOBS.lock() { for (_, slot) in jobs.drain() { if let Ok(mut slot) = slot.lock() { if let Some(mut c) = slot.take() { let _ = c.kill(); } } } }
+    if let Ok(mut active) = st.media_proxy.lock() { if let Some(job) = active.as_mut() { job.cancelled = true; if let Some(child) = job.child.as_mut() { let _ = child.kill(); } } }
+    mblur::cleanup(); stabilize::cleanup(); scenes::cleanup(); assistant::cleanup();
+    recorder.cleanup();
+    if let Ok(mut dirs) = st.dirs.lock() { for (_, d) in dirs.drain() { let _ = std::fs::remove_dir_all(d); } }
 }
 
 #[tauri::command]
@@ -1763,7 +1770,7 @@ fn path_exists(path: String) -> bool { Path::new(&path).exists() }
 #[tauri::command]
 fn quit_app(app: AppHandle, state: State<AppState>) {
     app.state::<reframe::Reframe>().cancel(None);
-    cleanup(&state);
+    cleanup(&state, &app.state::<record::Recorder>());
     app.exit(0);
 }
 
@@ -2218,8 +2225,7 @@ pub fn run() {
             tauri::WindowEvent::CloseRequested { api, .. } => { api.prevent_close(); let _ = w.emit("quit-requested", ()); }
             tauri::WindowEvent::Destroyed => {
                 w.state::<reframe::Reframe>().cancel(None);
-                let _ = w.state::<record::Recorder>().finish();
-                cleanup(&w.state::<AppState>());
+                cleanup(&w.state::<AppState>(), &w.state::<record::Recorder>());
             }
             _ => {}
         } })
