@@ -26,6 +26,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
 #app { position: fixed; inset: 0; height: 100%; max-width: 440px; margin: 0 auto; overflow: hidden; isolation: isolate; }
+#intro { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; overflow: hidden; background: var(--bg); opacity: 1; transition: opacity 450ms cubic-bezier(.2,.75,.25,1); }
+#intro.leaving { opacity: 0; pointer-events: none; }
+#intro canvas { display: block; width: 100%; height: 100%; }
+#app.intro-settle { opacity: .6; transform: scale(.985); transition: opacity 450ms cubic-bezier(.2,.75,.25,1), transform 450ms cubic-bezier(.2,.75,.25,1); }
+#app.intro-settle.ready { opacity: 1; transform: scale(1); }
 .glass { background: var(--glass); border: 1px solid var(--stroke); }
 .scr { position: absolute; inset: 0; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top, 0px); }
 .top { display: flex; align-items: center; gap: 10px; padding: 10px 16px; min-height: 56px; box-sizing: border-box; }
@@ -376,9 +381,10 @@ html { touch-action: pan-x pan-y; } /* preserve panel gestures without page pinc
 
 .toast { position: absolute; left: 50%; top: calc(64px + env(safe-area-inset-top, 0px)); transform: translate(-50%, -8px); background: var(--text); color: var(--bg); font-weight: 700; font-size: 13px; padding: 8px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s, transform .2s; z-index: 40; pointer-events: none; white-space: nowrap; max-width: calc(100% - 32px); overflow: hidden; text-overflow: ellipsis; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .check svg { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } #intro { transition: opacity 180ms ease-out !important; } #app.intro-settle { transform: none !important; transition: opacity 180ms ease-out !important; } .check svg { stroke-dashoffset: 0; } }
 </style>
 
+<div id="intro" aria-hidden="true"><canvas></canvas></div>
 <div id="app" dir="rtl">
   <!-- HOME -->
   <section class="scr" id="home">
@@ -474,6 +480,7 @@ html { touch-action: pan-x pan-y; } /* preserve panel gestures without page pinc
   </div></div>
 </div>
 
+<script src="intro-timeline.js"></script>
 <script src="gltrans.js"></script>
 <script src="i18n.js"></script><script src="shared.js"></script><script src="emoji.js"></script><script src="iconlib.js"></script>
 <script src="fontcat.js"></script><script src="anims.js"></script><script src="animfx.js"></script>
@@ -3637,7 +3644,70 @@ function signedInSheet() {
     };
   }
 }
-maybeShowWelcome(); // first launch, no flag, not signed in: full-screen welcome (async, never blocks)
+function startMobileIntro(welcomeDecision) {
+  const overlay = document.getElementById('intro');
+  const canvas = overlay && overlay.querySelector('canvas');
+  const app = document.getElementById('app');
+  if (!overlay || !canvas || !app || !window.introTimeline) { if (overlay) overlay.remove(); return; }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) { overlay.remove(); return; }
+  const { render } = window.introTimeline;
+  const rawDur = window.introTimeline.DUR;
+  const DUR = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 0;
+  const W = 640, H = 360;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const fadeMs = reduced ? 180 : 450;
+  let frame = 0, finished = false, failsafe = 0;
+  const fit = () => {
+    const dpr = window.devicePixelRatio || 1;
+    const w = overlay.clientWidth, h = overlay.clientHeight;
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    const scale = Math.min((w - 32) / W, h / H) * dpr;
+    ctx.setTransform(scale, 0, 0, scale, (canvas.width - W * scale) / 2, (canvas.height - H * scale) / 2);
+  };
+  const draw = t => {
+    try {
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.restore();
+      render(ctx, t, W, H);
+      return true;
+    } catch { return false; }
+  };
+  try { fit(); } catch { overlay.remove(); return; }
+  window.addEventListener('resize', fit);
+  app.classList.add('intro-settle');
+  const leave = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(failsafe);
+    app.classList.add('ready');
+    overlay.classList.add('leaving');
+    setTimeout(() => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('resize', fit);
+      overlay.remove();
+      app.classList.remove('intro-settle', 'ready');
+    }, fadeMs + 20);
+  };
+  const awaitWelcomeAndLeave = () => {
+    Promise.race([Promise.resolve(welcomeDecision).catch(() => {}), new Promise(resolve => setTimeout(resolve, 1500))]).then(leave);
+  };
+  failsafe = setTimeout(leave, DUR * 1000 + 1500 + 500);
+  if (!DUR) { awaitWelcomeAndLeave(); return; }
+  if (reduced) {
+    if (!draw(1.9)) { awaitWelcomeAndLeave(); return; }
+    setTimeout(awaitWelcomeAndLeave, 500);
+    return;
+  }
+  const start = performance.now();
+  const tick = now => {
+    const t = Math.min((now - start) / 1000, DUR);
+    if (!draw(t)) { awaitWelcomeAndLeave(); return; }
+    if (t >= DUR) { awaitWelcomeAndLeave(); return; }
+    frame = requestAnimationFrame(tick);
+  };
+  frame = requestAnimationFrame(tick);
+}
+startMobileIntro(maybeShowWelcome()); // decide the first screen behind the intro, exactly once
 
 /* ---------- language: Arabic source text, English swapped in on the fly ---------- */
 const EN = {

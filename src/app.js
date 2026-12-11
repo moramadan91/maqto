@@ -1362,7 +1362,7 @@ function matteVideo(key, path) {
   const url = urlOf({ path });
   let el = els.get(key);
   if (el && el.dataset.src === url) return el;
-  if (el) { el.pause(); el.removeAttribute('src'); el.load(); el.remove(); }
+  if (el) { releaseElementAudio(el); el.pause(); el.removeAttribute('src'); el.load(); el.remove(); }
   el = document.createElement('video');
   Object.assign(el, { preload: 'auto', muted: true, playsInline: true, crossOrigin: 'anonymous' });
   el.dataset.src = el.src = url;
@@ -1491,8 +1491,9 @@ TA.event.listen('mediaproxyprog', ({ payload: { job, p } }) => {
   paintMediaProxies();
 });
 function mergeSourceMeta(m, fresh) {
-  if (m.sourceKey === fresh.sourceKey && typeof m.hdr === 'boolean' && 'codec' in m && 'audioChannels' in m && 'firstMarker' in m) return;
-  for (const key of ['w', 'h', 'dur', 'fps', 'hasAudio', 'audioChannels', 'hdr', 'trc', 'primaries', 'matrix', 'codec', 'bitrate', 'sourceKey', 'firstMarker']) {
+  if (m.sourceKey === fresh.sourceKey && m.size === fresh.size && typeof m.hdr === 'boolean' && 'codec' in m && 'audioChannels' in m && 'firstMarker' in m) return;
+  if (m.sourceKey !== fresh.sourceKey || m.size !== fresh.size) waForget(m); // new bytes: drop the old file's decoded sound
+  for (const key of ['w', 'h', 'dur', 'fps', 'hasAudio', 'audioChannels', 'hdr', 'trc', 'primaries', 'matrix', 'codec', 'bitrate', 'sourceKey', 'size', 'firstMarker']) {
     if (key in fresh) m[key] = fresh[key];
     else delete m[key];
   }
@@ -1871,8 +1872,14 @@ function syncMedia(project = S.expandMulticam(playSource())) {
 // ~200 ms at every cut, so those players stay muted and only give the picture.
 const AC = window.AudioContext ? new AudioContext({ latencyHint: 'interactive' }) : null;
 const waLat = () => (AC.outputLatency || 0) + (AC.baseLatency || 0); // seconds between start() and the speaker
-// Decoded sound per source path, kept outside the project: undo snapshots and saves copy P as JSON.
+// Decoded sound per file version (path + sourceKey + size), kept outside the project:
+// undo snapshots and saves copy P as JSON. Version-scoping means a re-imported file
+// never reuses the old bytes' buffer, and a failed first extraction (file still being
+// written at import, transient ffmpeg error) never poisons the cache — the next play
+// retries instead of staying silent.
+const waKeyOf = m => m && (m.path + '\n' + (m.sourceKey || '') + '\n' + (m.size || ''));
 const waBuf = new Map(), waReady = new Map(), waLive = new Map();
+const waFail = new Map(); // key -> { at, delay }: backoff so a permanently failing file isn't re-extracted every frame
 const scrubKey = 'kadr.scrub', scrubSources = new Set();
 const hasSound = m => !!m && (m.kind === 'audio' || (m.kind === 'video' && m.hasAudio));
 function disconnectAudioFx(state) {
@@ -1999,7 +2006,12 @@ async function generateDucking(it) {
   }
 }
 const waOk = it => hasSound(media(it)) && !S.fxKey(it) && !S.hasCurve(it) && (num(it.speed, 1) === 1 || !!it.pitch);
-const waOf = m => (m && waReady.get(m.path)) || null;
+const waOf = m => (m && waReady.get(waKeyOf(m))) || null;
+function waForget(m) { // drop a stale file version's sound (replace-on-import): the next play re-extracts
+  const k = waKeyOf(m);
+  if (k == null) return;
+  waBuf.delete(k); waReady.delete(k); peaks.delete(k); pkWait.delete(k); waFail.delete(k);
+}
 let waTime = 0, waAt = 0;
 const waRunning = (now = lastTick) => AC?.state === 'running' && now - waAt < 250;
 AC?.addEventListener('statechange', () => {
@@ -2008,11 +2020,18 @@ AC?.addEventListener('statechange', () => {
 });
 function waLoad(mid) {
   const m = P.media[mid];
-  if (!m || waBuf.has(m.path) || num(m.dur, 0) > 900) return; // shortcut: very long sources keep element audio (memory)
+  const key = waKeyOf(m);
+  if (!m || !m.path || key == null || waBuf.has(key) || num(m.dur, 0) > 900) return; // shortcut: very long sources keep element audio (memory)
+  const fail = waFail.get(key);
+  if (fail && Date.now() - fail.at < fail.delay) return; // backoff: don't re-extract a failing file every frame
   const path = m.path;
-  waBuf.set(path, inv('audio_fx', { path, fx: 'x' })
+  waBuf.set(key, inv('audio_fx', { path, fx: 'x' })
     .then(p => fetch(urlOf({ path: p }))).then(r => r.arrayBuffer()).then(b => AC.decodeAudioData(b))
-    .then(B => { waReady.set(path, B); }, e => inv('dev_log', { msg: 'wa failed ' + e })));
+    .then(B => { waReady.set(key, B); waFail.delete(key); }, e => {
+      waBuf.delete(key); pkWait.delete(key); // transient failure: retry after a delay, don't stay silent
+      waFail.set(key, { at: Date.now(), delay: Math.min(60000, (waFail.get(key)?.delay || 2500) * 2) });
+      inv('dev_log', { msg: 'wa failed ' + e }).catch(() => {});
+    }));
 }
 function waStop(id) { const n = waLive.get(id); if (!n) return; try { n.src.stop(); } catch {} n.src.disconnect(); disconnectAudioFx(n); waLive.delete(id); }
 function waStopAll() { for (const id of waLive.keys()) waStop(id); }
@@ -3669,7 +3688,7 @@ function loop(now) {
     // At a cut, hold the clock (and the last picture) until the next clip's decoder runs, at most 1 s:
     // running on would skip its first frames and words, then seek again to catch up.
     const cw = cutWait(t, tn);
-    if (cw) { if (!clock.wait) clock.wait = now; clock.seekHold = cw === 2; } else { if (clock.wait) inv('dev_log', { msg: `cut wait ${Math.round(now - clock.wait)}ms at t=${t.toFixed(2)}` }); clock.wait = 0; }
+    if (cw) { if (!clock.wait) clock.wait = now; clock.seekHold = cw === 2; } else { if (clock.wait) inv('dev_log', { msg: `cut wait ${Math.round(now - clock.wait)}ms at t=${t.toFixed(2)}` }); clock.wait = 0; clock.seekHold = false; }
     if (!clockHeld(now)) t = tn;
     const end = playSpan().end;
     if (t >= end) { t = end; setPlaying(false); }
@@ -3727,6 +3746,7 @@ function clockTime() {
 function setPlaying(v, rate = 1) {
   if (v) { piperAudio.pause(); stopScrubAudio(); }
   clock.wait = 0;
+  clock.seekHold = false;
   clock.tc = null;
   if (rate !== playRate) waStopAll();
   playRate = rate;
@@ -3748,7 +3768,7 @@ function setPlaying(v, rate = 1) {
   b.dataset.i = playing ? 'pause' : 'play';
   b.innerHTML = icon(b.dataset.i);
 }
-function seek(v) { animPreview = null; t = clamp(v, 0, Math.max(total(), 0)); needsDraw = true; clock.wait = 0; clock.tc = null; waStopAll(); }
+function seek(v) { animPreview = null; t = clamp(v, 0, Math.max(total(), 0)); needsDraw = true; clock.wait = 0; clock.seekHold = false; clock.tc = null; waStopAll(); }
 function updatePlayhead() {
   const end = total();
   if (t > end) t = end; // a clip removed or shortened under the playhead
@@ -3903,16 +3923,17 @@ $('#scroll').addEventListener('scroll', () => {
 // Peaks (the loudest sample of each 1/50 s) of a sound, from the buffer Web Audio decodes for playback.
 const PK = 50, peaks = new Map(), pkWait = new Set();
 function peaksOf(it) {
-  const m = media(it);
-  if (peaks.has(m.path)) return peaks.get(m.path);
+  const m = media(it), key = waKeyOf(m);
+  if (key == null || !m) return null;
+  if (peaks.has(key)) return peaks.get(key);
   const B = waOf(m);
   if (!B) {
-    if (AC && !offline.has(it.media) && !pkWait.has(m.path)) {
+    if (AC && !offline.has(it.media) && !pkWait.has(key)) {
       waLoad(it.media);
-      const pending = waBuf.get(m.path);
+      const pending = waBuf.get(key);
       if (pending) {
-        pkWait.add(m.path);
-        pending.then(() => { if (waOf(m)) renderTimeline(); }, () => {});
+        pkWait.add(key);
+        pending.then(() => { if (waOf(m)) renderTimeline(); }, () => pkWait.delete(key));
       }
     }
     return null;
@@ -3925,7 +3946,7 @@ function peaksOf(it) {
   }
   const mx = out.reduce((a, v) => Math.max(a, v), 1e-6);
   for (let i = 0; i < n; i++) out[i] /= mx; // the file's loudest moment fills the lane
-  peaks.set(m.path, out);
+  peaks.set(key, out);
   return out;
 }
 // Clip time 0..dur on x (seconds, stretched by the lane zoom), loudness 0..1 on y; volume and fades shape both
@@ -7651,7 +7672,7 @@ function addToBin(res) {
   for (const m of res.ok) {
     const have = Object.entries(P.media).find(([, x]) => x.path === m.path && x.kind === m.kind);
     if (have) {
-      if (m.kind === 'video') mergeSourceMeta(have[1], m);
+      mergeSourceMeta(have[1], m); // refresh dur/hasAudio/channels for any kind, invalidate stale decoded sound
       added.push(have[0]); continue;
     }
     const id = uid();
@@ -11358,7 +11379,8 @@ async function scoreHighlights(clips, { length, count }, status, run) {
   for (const c of cands) {
     const regions = speech.get(c.path);
     if (regions) c.coverage = regions.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, c.end) - Math.max(a, c.start)), 0) / c.dur;
-    const pk = peaks.get(c.path); // only when the waveform is already decoded: never worth a long decode here
+    const src = item(c.it), sm = src && media(src); // only when the waveform is already decoded: never worth a long decode here
+    const pk = sm && peaks.get(waKeyOf(sm));
     if (pk) { const seg = pk.subarray(Math.floor(c.start * PK), Math.ceil(c.end * PK)); c.rawLoud = seg.reduce((a, v) => a + v, 0) / Math.max(1, seg.length); }
   }
   const loudest = Math.max(0, ...cands.map(c => c.rawLoud || 0));
