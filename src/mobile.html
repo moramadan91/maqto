@@ -558,7 +558,32 @@ function loadFile(f, id = 'r' + Date.now().toString(36) + realN++) { // a picked
     el.addEventListener('seeked', () => draw()); el.addEventListener('loadeddata', () => draw());
   });
 }
-function sysPick() { // iOS shows its own photo picker here: no permission prompt, nothing leaves the phone
+function pickerMime(name, mode) { const ext = name.split('.').pop().toLowerCase(); return ({ mov:'video/quicktime', mp4:'video/mp4', m4v:'video/mp4', heic:'image/heic', heif:'image/heif', dng:'image/x-adobe-dng', gif:'image/gif', webp:'image/webp', tif:'image/tiff', tiff:'image/tiff', jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png' })[ext] || (mode === 'image' ? 'image/jpeg' : 'video/mp4'); }
+async function nativePickedFile(path, mode) {
+  const Tauri = window.__TAURI_INTERNALS__, raw = String(path), clean = raw.startsWith('file:') ? decodeURIComponent(new URL(raw).pathname) : raw, name = clean.split('/').pop() || 'media', bytes = await Tauri.invoke('picked_file_bytes', { path: clean });
+  return new File([bytes], name, { type: pickerMime(name, mode) });
+}
+async function nativePick(mode, multiple, onFile) {
+  const result = await window.__TAURI_INTERNALS__.invoke('plugin:dialog|open', { options: { multiple, pickerMode: mode } });
+  if (!result) return null;
+  const paths = Array.isArray(result) ? result : [result];
+  if (!paths.length) return null;
+  toast('بنجهز الفيديو…');
+  for (const path of paths) { let file; try { file = await nativePickedFile(path, mode); } catch (e) { toast('مقدرناش نفتح الفيديو: ' + String(e?.message || e).slice(0, 70)); continue; } await onFile(file); }
+  return paths.length;
+}
+function sysPick() { // iOS shows its native photo picker without transcoding the selected files
+  if (REAL) {
+    const got = [];
+    nativePick('media', true, async f => {
+      try {
+        const m = await loadFile(f); LIB.push(m); got.push(m.id);
+        let saved = false; try { saved = await Promise.race([saveMedia(m), new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 10000))]); } catch {}
+        if (!saved) toast('مقدرناش نحفظ الملف في المشروع'); thumbQ = thumbQ.then(() => makeThumbs(m));
+      } catch (e) { toast('مقدرناش نفتح الفيديو: ' + String(e?.message || e).slice(0, 70)); }
+    }).then(() => { if (got.length) { pk.sel = got; commitPick(); } }).catch(e => toast('مقدرناش نفتح الفيديو: ' + String(e?.message || e).slice(0, 70)));
+    return;
+  }
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'video/*,image/*'; inp.multiple = true; inp.style.cssText = OFF; document.body.appendChild(inp);
   const cleanup = () => inp.remove();
   inp.addEventListener('cancel', cleanup, { once: true });
@@ -1972,10 +1997,17 @@ async function matchReal(c, m0, b, others, bar, job, proj0, run, back) {
   const tmp = []; // picked files live only for the sampling, never join the library
   try {
     if (b.dataset.ph != null || b.dataset.vd != null) {
-      const inp = document.createElement('input'); inp.type = 'file';
-      inp.accept = b.dataset.ph != null ? 'image/*' : 'video/*';
-      inp.style.cssText = OFF; document.body.appendChild(inp);
-      const f = await new Promise(res => { inp.addEventListener('cancel', () => { inp.remove(); res(null); }, { once: true }); inp.onchange = () => { const x = inp.files && inp.files[0]; inp.remove(); res(x || null); }; inp.click(); });
+      let f;
+      if (REAL) {
+        const mode = b.dataset.ph != null ? 'image' : 'video';
+        const picked = await window.__TAURI_INTERNALS__.invoke('plugin:dialog|open', { options: { multiple: false, pickerMode: mode } });
+        if (!picked) { resetSheet(run); return; }
+        toast('بنجهز الفيديو…'); f = await nativePickedFile(Array.isArray(picked) ? picked[0] : picked, mode);
+      } else {
+        const inp = document.createElement('input'); inp.type = 'file'; inp.accept = b.dataset.ph != null ? 'image/*' : 'video/*';
+        inp.style.cssText = OFF; document.body.appendChild(inp);
+        f = await new Promise(res => { inp.addEventListener('cancel', () => { inp.remove(); res(null); }, { once: true }); inp.onchange = () => { const x = inp.files && inp.files[0]; inp.remove(); res(x || null); }; inp.click(); });
+      }
       if (!f) { resetSheet(run); return; } // picker dismissed: stay on the sheet, buttons back on
       label = f.name || '';
       const m = await loadFile(f); tmp.push(m);
