@@ -8,12 +8,18 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      ios_only:
+        description: Build only the iOS app (skip Mac + Windows)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   build:
+    if: ${{ !inputs.ios_only }}
     strategy:
       fail-fast: false
       matrix:
