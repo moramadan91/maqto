@@ -62,29 +62,35 @@ pub fn fetch(app: &AppHandle, url: &str, file: &std::path::Path, label: &str) ->
     fetch_segment(app, url, file, label, 0., 1.)
 }
 
+/// Largest single response the shared download helper accepts. The biggest file any
+/// caller fetches through here is ~52 MB, so this only stops runaway responses.
+const MAX_FETCH_BYTES: u64 = 2_000_000_000;
+
 pub fn fetch_segment(app: &AppHandle, url: &str, file: &std::path::Path, label: &str, start: f64, span: f64) -> R<()> {
     std::fs::create_dir_all(file.parent().unwrap()).map_err(err)?;
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(std::time::Duration::from_secs(20)).timeout_read(std::time::Duration::from_secs(60)).build();
     let res = agent.get(url).call().map_err(err)?;
     let total: f64 = res.header("content-length").and_then(|s| s.parse().ok()).unwrap_or(0.0);
+    if total > MAX_FETCH_BYTES as f64 { return Err("download too large".into()); }
     let part = part_path(file);
     let result = (|| -> R<()> {
         let mut w = std::fs::File::create(&part).map_err(err)?;
         let (mut r, mut buf) = (res.into_reader(), vec![0u8; 1 << 16]);
-        let (mut got, mut last) = (0f64, 0f64);
+        let (mut got, mut last) = (0u64, 0f64);
         loop {
             let n = r.read(&mut buf).map_err(err)?;
             if n == 0 { break; }
+            got = got.checked_add(n as u64).ok_or("download too large")?;
+            if got > MAX_FETCH_BYTES { return Err("download exceeds size limit".into()); }
             w.write_all(&buf[..n]).map_err(err)?;
-            got += n as f64;
-            if total > 0.0 && got / total - last > 0.005 {
-                last = got / total;
+            if total > 0.0 && got as f64 / total - last > 0.005 {
+                last = got as f64 / total;
                 let _ = app.emit("progress", json!({ "label": label, "p": start + span * last.clamp(0., 1.) }));
             }
         }
         drop(w);
-        if total > 0.0 && got != total { return Err(format!("Download incomplete ({got} of {total} bytes)")); }
+        if total > 0.0 && got as f64 != total { return Err(format!("Download incomplete ({got} of {total} bytes)")); }
         std::fs::rename(&part, file).map_err(err)
     })();
     if result.is_err() { let _ = std::fs::remove_file(&part); }
@@ -191,19 +197,38 @@ fn cut_bytes(app: &AppHandle) -> R<std::borrow::Cow<'static, [u8]>> { Ok(std::fs
 #[tauri::command]
 pub fn cut_ready(app: AppHandle) -> R<bool> {
     if cfg!(target_os = "ios") { return Ok(true); } // bundled
-    Ok(cut_model(&app)?.metadata().map(|m| m.len() == CUT_SIZE).unwrap_or(false))
+    let f = cut_model(&app)?;
+    // A file that is not exactly the expected model is a partial: remove it so
+    // the next download starts clean instead of reporting ready.
+    match f.metadata() {
+        Ok(m) if m.len() == CUT_SIZE => Ok(true),
+        Ok(_) => { let _ = std::fs::remove_file(&f); Ok(false) }
+        Err(_) => Ok(false),
+    }
 }
 
 #[tauri::command]
 pub async fn cut_download(app: AppHandle) -> R<()> {
-    tauri::async_runtime::spawn_blocking(move || { let f = cut_model(&app)?; fetch(&app, CUT_URL, &f, "cut_dl") }).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || {
+        let f = cut_model(&app)?;
+        fetch(&app, CUT_URL, &f, "cut_dl")?;
+        if f.metadata().map(|m| m.len()).unwrap_or(0) != CUT_SIZE {
+            let _ = std::fs::remove_file(&f);
+            return Err("cut: model download incomplete".into());
+        }
+        Ok(())
+    }).await.map_err(err)?
 }
 
 #[tauri::command]
 pub async fn cut_raw(app: AppHandle, request: tauri::ipc::Request<'_>) -> R<tauri::ipc::Response> {
     const S: usize = 320; const M: usize = 256;
+    // The page sends at most 8 frames a batch; cap well above that. The count is
+    // checked before the body is copied for the blocking thread.
+    const MAX_FRAMES: usize = 16;
     let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("expected raw frames".into()) };
     if b.is_empty() || b.len() % (S * S * 4) != 0 { return Err("bad frame size".into()); }
+    if b.len() / (S * S * 4) > MAX_FRAMES { return Err("too many frames".into()); }
     let b = b.clone();
     tauri::async_runtime::spawn_blocking(move || -> R<tauri::ipc::Response> {
         let rt = ort_env()?;

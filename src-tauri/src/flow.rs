@@ -10,9 +10,17 @@ pub async fn flow_raw(request: Request<'_>) -> R<Response> {
     };
     let (w, h, n) = (header("w")? as usize, header("h")? as usize, header("n")? as usize);
     if w == 0 || h == 0 || w > 4096 || h > 4096 || !(2..=64).contains(&n) { return Err("flow: invalid dimensions or frame count".into()); }
-    let frame_len = w.checked_mul(h).and_then(|x| x.checked_mul(4)).ok_or("flow: dimensions overflow")?;
+    // Bound the allocation before copying the body for the blocking thread: the
+    // page sends ~160 px frames in batches of 24, far below either cap.
+    const MAX_FRAME_PIXELS: usize = 4096 * 4096;
+    const MAX_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+    let pixels = w.checked_mul(h).ok_or("flow: dimensions overflow")?;
+    if pixels > MAX_FRAME_PIXELS { return Err("flow: frame too large".into()); }
+    let frame_len = pixels.checked_mul(4).ok_or("flow: dimensions overflow")?;
     let tauri::ipc::InvokeBody::Raw(raw) = request.body() else { return Err("flow: expected raw RGBA frames".into()); };
-    if raw.len() != frame_len.checked_mul(n).ok_or("flow: input size overflow")? { return Err("flow: body length does not match w, h, and n".into()); }
+    let total = frame_len.checked_mul(n).ok_or("flow: input size overflow")?;
+    if total > MAX_TOTAL_BYTES { return Err("flow: input too large".into()); }
+    if raw.len() != total { return Err("flow: body length does not match w, h, and n".into()); }
     let bytes = raw.clone();
     tauri::async_runtime::spawn_blocking(move || -> R<Response> {
         #[cfg(any(target_os = "ios", target_os = "macos"))]

@@ -258,6 +258,9 @@ mod ios_auth {
     }
 
     async fn perform_passkey(app: AppHandle, request_ptr: usize) -> Result<Value, String> {
+        // If dispatching to the main thread fails, the closure never runs and the
+        // retained request still belongs to us: release it instead of leaking it.
+        let release_request = || unsafe { drop(Retained::from_raw(request_ptr as *mut ASAuthorizationRequest)); };
         let (tx, rx) = mpsc::channel();
         let panic_tx = tx.clone();
         app.run_on_main_thread(move || {
@@ -278,8 +281,15 @@ mod ios_auth {
             controller.performRequests();
             }));
             if result.is_err() { let _ = panic_tx.send(Err("passkey error: internal".into())); }
-        }).map_err(|e| e.to_string())?;
-        tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|e| e.to_string())?).await.map_err(|e| e.to_string())?
+        }).map_err(|e| { release_request(); e.to_string() })?;
+        // Bound the delegate-callback wait: without this a sheet dismissed without
+        // a callback (or a lost delegate) hangs the command forever. The delegate
+        // stays retained until its terminal callback, which then releases it.
+        tauri::async_runtime::spawn_blocking(move || match rx.recv_timeout(std::time::Duration::from_secs(300)) {
+            Ok(r) => r,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err("passkey timed out".into()),
+            Err(_) => Err("passkey error: internal".into()),
+        }).await.map_err(|e| e.to_string())?
     }
 
     fn registration_request(options: Value) -> Result<usize, String> {
@@ -432,6 +442,7 @@ mod ios_auth {
     // Authentication Services transaction; the async command waits off-main.
     pub async fn apple_sign_in(app: AppHandle, nonce: String) -> Result<AppleCred, String> {
         let (tx, rx) = mpsc::channel();
+        let panic_tx = tx.clone();
         app.run_on_main_thread(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
                 let Some(mtm) = MainThreadMarker::new() else {
@@ -467,13 +478,28 @@ mod ios_auth {
                 SIGN_IN_DELEGATES.with(|delegates| { delegates.borrow_mut().insert(key, delegate); });
                 controller.performRequests();
             }));
-            if result.is_err() { /* Keep panics from crossing the UI callback boundary. */ }
+            // A panic must still answer the waiter, or the command hangs forever.
+            if result.is_err() { let _ = panic_tx.send(Err("sign-in failed".into())); }
         }).map_err(|e| e.to_string())?;
-        tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|e| e.to_string())?)
+        // Bound the wait: the sheet can be dismissed without any delegate callback.
+        tauri::async_runtime::spawn_blocking(move || match rx.recv_timeout(std::time::Duration::from_secs(300)) {
+            Ok(r) => r,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err("sign-in timed out".into()),
+            Err(_) => Err("sign-in failed".into()),
+        })
             .await.map_err(|e| e.to_string())?
     }
 
     pub async fn web_auth(app: AppHandle, url: String, scheme: String) -> Result<String, String> {
+        // The app only ever handles its own callback scheme ('maqto', the page
+        // passes it and the deep-link config declares it). Anything else would
+        // hand the auth result to another app.
+        if scheme != "maqto" { return Err("unsupported callback scheme".into()); }
+        // Never open the auth session on plain http (or a non-URL string): the
+        // page would hand tokens to the network.
+        if !url.trim_start().to_lowercase().starts_with("https://") {
+            return Err("authentication URL must use https".into());
+        }
         let (tx, rx) = mpsc::channel();
         app.run_on_main_thread(move || unsafe {
             let parsed = NSURL::URLWithString(&NSString::from_str(&url));
@@ -519,7 +545,13 @@ mod ios_auth {
                 let _ = tx.send(Err("authentication session could not start".into()));
             }
         }).map_err(|e| e.to_string())?;
-        tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|e| e.to_string())?)
+        // Bound the wait like apple sign-in: a session dismissed without its
+        // completion block firing must not hang the command forever.
+        tauri::async_runtime::spawn_blocking(move || match rx.recv_timeout(std::time::Duration::from_secs(300)) {
+            Ok(r) => r,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err("authentication timed out".into()),
+            Err(_) => Err("authentication failed".into()),
+        })
             .await.map_err(|e| e.to_string())?
     }
 }
@@ -1488,18 +1520,43 @@ fn model_remove(app: AppHandle, model: String) -> R<()> {
     remove_model_file(&model_path(&app, &model)?)
 }
 
+/// Anything smaller is a partial download, not a model: the smallest whisper model
+/// served here is several hundred MB.
+const MODEL_MIN_BYTES: u64 = 100_000_000;
+
+/// Generous per-model ceiling, enforced while downloading so a missing or lying
+/// Content-Length cannot fill the disk. Well above each model's real size.
+fn model_max_bytes(model: &str) -> u64 {
+    match model {
+        "small" => 1_000_000_000,
+        "large-v3-turbo-q5_0" => 1_000_000_000,
+        "large-v3-turbo" => 2_000_000_000,
+        "large-v3-q5_0" => 2_000_000_000,
+        _ => 0,
+    }
+}
+
 #[tauri::command]
 fn model_ready(app: AppHandle, model: String) -> R<bool> {
-    Ok(model_path(&app, &model)?.exists())
+    let path = model_path(&app, &model)?;
+    match std::fs::metadata(&path) {
+        Ok(m) if m.len() >= MODEL_MIN_BYTES => Ok(true),
+        // Too small to be a model: clear the partial so the next download starts clean.
+        Ok(_) => { let _ = std::fs::remove_file(&path); Ok(false) }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(err(e)),
+    }
 }
 
 #[tauri::command]
 async fn model_download(app: AppHandle, model: String) -> R<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let file = model_path(&app, &model)?;
+        let max = model_max_bytes(&model);
         std::fs::create_dir_all(file.parent().unwrap()).map_err(err)?;
         let res = ureq::get(&format!("{MODEL_BASE}ggml-{model}.bin")).call().map_err(err)?;
         let expected: Option<u64> = res.header("content-length").and_then(|s| s.parse().ok());
+        if let Some(t) = expected.filter(|t| *t > max) { return Err(format!("model too large ({t} bytes)")); }
         let total = expected.map(|t| t as f64).unwrap_or(0.0);
         let part = file.with_extension("part");
         let mut w = std::fs::File::create(&part).map_err(err)?;
@@ -1509,8 +1566,13 @@ async fn model_download(app: AppHandle, model: String) -> R<()> {
         loop {
             let n = r.read(&mut buf).map_err(err)?;
             if n == 0 { break; }
+            got = got.checked_add(n as u64).ok_or("model too large")?;
+            if got > max {
+                drop(w);
+                let _ = std::fs::remove_file(&part);
+                return Err(format!("model download exceeds {max} bytes"));
+            }
             w.write_all(&buf[..n]).map_err(err)?;
-            got += n as u64;
             if total > 0.0 && got as f64 / total - last > 0.005 {
                 last = got as f64 / total;
                 let _ = app.emit("progress", json!({ "label": "model", "p": last }));
@@ -1822,6 +1884,35 @@ fn app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 /// iOS: the exported video goes into the Photos library (Info.plist has NSPhotoLibraryAddUsageDescription)
+///
+/// Each save gets its own sender, keyed by an id carried in the save's
+/// contextInfo pointer. The callback removes only its own id, so overlapping
+/// saves cannot overwrite each other and a late callback (after a timeout)
+/// finds no entry and is dropped instead of answering a newer save.
+#[cfg(target_os = "ios")]
+static SAVE_PENDING: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<u64, std::sync::mpsc::Sender<Result<(), String>>>>,
+> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "ios")]
+fn save_pending(
+) -> &'static std::sync::Mutex<std::collections::HashMap<u64, std::sync::mpsc::Sender<Result<(), String>>>>
+{
+    SAVE_PENDING.get_or_init(Default::default)
+}
+
+#[cfg(target_os = "ios")]
+static SAVE_NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// iOS: per-save context passed as the contextInfo pointer of
+/// UISaveVideoAtPathToSavedPhotosAlbum and recovered in the callback.
+#[cfg(target_os = "ios")]
+struct SaveContext {
+    id: u64,
+    path: std::path::PathBuf,
+}
+
+/// iOS: the exported video goes into the Photos library (Info.plist has NSPhotoLibraryAddUsageDescription)
 #[cfg(target_os = "ios")]
 objc2::define_class!(
     #[unsafe(super(objc2::runtime::NSObject))]
@@ -1834,57 +1925,115 @@ objc2::define_class!(
         fn _video_did_finish(
             &self,
             _video_path: *mut std::ffi::c_void,
-            _error: *mut std::ffi::c_void,
+            error: *mut std::ffi::c_void,
             context: *mut std::ffi::c_void,
         ) {
-            if !context.is_null() {
-                unsafe {
-                    let path = Box::from_raw(context as *mut std::path::PathBuf);
-                    let _ = std::fs::remove_file(&*path);
-                }
+            let ctx = if context.is_null() {
+                None
+            } else {
+                Some(unsafe { Box::from_raw(context as *mut SaveContext) })
+            };
+            let Some(ctx) = ctx else { return };
+            let _ = std::fs::remove_file(&ctx.path);
+            let result = if error.is_null() {
+                Ok(())
+            } else {
+                Err(unsafe { &*(error as *const objc2_foundation::NSError) }
+                    .localizedDescription()
+                    .to_string())
+            };
+            // Only this save's entry is removed; a late callback after a
+            // timeout finds no entry and its result is dropped.
+            if let Ok(mut pending) = save_pending().lock() {
+                if let Some(tx) = pending.remove(&ctx.id) { let _ = tx.send(result); }
             }
         }
     }
 );
 
 /// iOS: the exported video goes into the Photos library (Info.plist has NSPhotoLibraryAddUsageDescription)
+///
+/// Async so the Photos callback (which runs on the main thread) is never
+/// blocked by the wait: the UIKit call is dispatched to the main thread like
+/// the auth commands, and the answer is awaited off it with spawn_blocking.
 #[tauri::command]
-fn save_to_photos(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+async fn save_to_photos(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
     #[cfg(target_os = "ios")]
     {
         use objc2::ClassType as _;
-        use objc2_foundation::NSString;
         let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("no video data".into()) };
         let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         let path = std::env::temp_dir().join(format!("maqto-{ms}.mp4"));
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-        let s = NSString::from_str(&path.to_string_lossy());
-        #[link(name = "UIKit", kind = "framework")]
-        extern "C" {
-            fn UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(path: &NSString) -> bool;
-            fn UISaveVideoAtPathToSavedPhotosAlbum(path: &NSString, target: *const std::ffi::c_void, sel: objc2::runtime::Sel, ctx: *mut std::ffi::c_void);
+        let id = SAVE_NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (tx, rx) = std::sync::mpsc::channel();
+        if save_pending().lock().map(|mut pending| { pending.insert(id, tx); }).is_err() {
+            let _ = std::fs::remove_file(&path);
+            return Err("saving to Photos failed".into());
         }
-        unsafe {
-            if !UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(&s) {
-                let _ = std::fs::remove_file(&path);
-                return Err("Photos cannot take this video".into());
+        // The UIKit save must run on the main thread; the callback below
+        // answers this save's channel entry from that same thread.
+        let main_path = path.clone();
+        if let Err(e) = app.run_on_main_thread(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || unsafe {
+                use objc2_foundation::NSString;
+                let s = NSString::from_str(&main_path.to_string_lossy());
+                #[link(name = "UIKit", kind = "framework")]
+                extern "C" {
+                    fn UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(path: &NSString) -> bool;
+                    fn UISaveVideoAtPathToSavedPhotosAlbum(path: &NSString, target: *const std::ffi::c_void, sel: objc2::runtime::Sel, ctx: *mut std::ffi::c_void);
+                }
+                if !UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(&s) {
+                    let _ = std::fs::remove_file(&main_path);
+                    if let Ok(mut pending) = save_pending().lock() {
+                        if let Some(tx) = pending.remove(&id) { let _ = tx.send(Err("Photos cannot take this video".into())); }
+                    }
+                    return;
+                }
+                let delegate: objc2::rc::Retained<MaqtoSaveDelegate> =
+                    objc2::msg_send![MaqtoSaveDelegate::class(), new];
+                let sel = objc2::sel!(video:didFinishSavingWithError:contextInfo:);
+                let ctx = Box::into_raw(Box::new(SaveContext { id, path: main_path })) as *mut std::ffi::c_void;
+                UISaveVideoAtPathToSavedPhotosAlbum(
+                    &s,
+                    &*delegate as *const MaqtoSaveDelegate as *const std::ffi::c_void,
+                    sel,
+                    ctx,
+                );
+                std::mem::forget(delegate);
+            }));
+            // A panic must still answer the waiter, or the command hangs.
+            if result.is_err() {
+                if let Ok(mut pending) = save_pending().lock() {
+                    if let Some(tx) = pending.remove(&id) { let _ = tx.send(Err("saving to Photos failed".into())); }
+                }
             }
-            let delegate: objc2::rc::Retained<MaqtoSaveDelegate> =
-                objc2::msg_send![MaqtoSaveDelegate::class(), new];
-            let sel = objc2::sel!(video:didFinishSavingWithError:contextInfo:);
-            let ctx = Box::into_raw(Box::new(path)) as *mut std::ffi::c_void;
-            UISaveVideoAtPathToSavedPhotosAlbum(
-                &s,
-                &*delegate as *const MaqtoSaveDelegate as *const std::ffi::c_void,
-                sel,
-                ctx,
-            );
-            std::mem::forget(delegate);
+        }) {
+            if let Ok(mut pending) = save_pending().lock() { pending.remove(&id); }
+            let _ = std::fs::remove_file(&path);
+            return Err(e.to_string());
         }
-        Ok(())
+        // Wait for Photos' answer off the main thread instead of returning
+        // early: a silent failure used to look like a success. The temp file
+        // goes away on every path (the callback also deletes it; the second
+        // remove is a no-op). A timeout removes only this save's entry, so a
+        // late callback cannot answer a newer save.
+        let result = match tauri::async_runtime::spawn_blocking(move || match rx.recv_timeout(std::time::Duration::from_secs(120)) {
+            Ok(r) => r,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if let Ok(mut pending) = save_pending().lock() { pending.remove(&id); }
+                Err("saving to Photos timed out".into())
+            }
+            Err(_) => Err("saving to Photos failed".into()),
+        }).await {
+            Ok(r) => r,
+            Err(e) => Err(e.to_string()),
+        };
+        let _ = std::fs::remove_file(&path);
+        result
     }
     #[cfg(not(target_os = "ios"))]
-    { let _ = request; Err("iOS only".into()) }
+    { let _ = app; let _ = request; Err("iOS only".into()) }
 }
 
 #[cfg(target_os = "ios")]
@@ -2075,7 +2224,8 @@ fn ios_stt(path: &std::path::Path, lang: &str) -> Result<String, String> {
             let (tx, rx) = mpsc::channel();
             let blk = block2::RcBlock::new(move |s: Auth| { let _ = tx.send(s); });
             SFSpeechRecognizer::requestAuthorization(&blk);
-            st = rx.recv().map_err(|e| e.to_string())?;
+            st = rx.recv_timeout(std::time::Duration::from_secs(60))
+                .map_err(|_| "speech authorization timed out".to_string())?;
         }
         if st != Auth::Authorized { return Err("denied".into()); }
         // prefer a locale the phone can do offline
@@ -2121,6 +2271,11 @@ async fn whisper_words(app: AppHandle, request: tauri::ipc::Request<'_>) -> R<St
     #[cfg(target_os = "ios")]
     {
         let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("no audio".into()) };
+        // Validate before collecting the f32 vec and loading the ~600 MB model:
+        // 16 kHz mono f32, capped at 30 minutes.
+        if b.len() % 4 != 0 { return Err("audio must be f32 samples".into()); }
+        const MAX_PCM_BYTES: usize = 16_000 * 30 * 60 * 4;
+        if b.len() > MAX_PCM_BYTES { return Err("audio longer than 30 minutes".into()); }
         let pcm: Vec<f32> = b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
         let lang = request.headers().get("lang").and_then(|v| v.to_str().ok()).unwrap_or("ar").to_string();
         tauri::async_runtime::spawn_blocking(move || whisper_run(&app, &pcm, &lang)).await.map_err(err)?
