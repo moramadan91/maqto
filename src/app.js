@@ -2018,9 +2018,17 @@ function waForget(m) { // drop a stale file version's sound (replace-on-import):
 }
 let waTime = 0, waAt = 0;
 const waRunning = (now = lastTick) => AC?.state === 'running' && now - waAt < 250;
+let waResumeAt = 0, waKickAt = 0, waKickPending = false;
 AC?.addEventListener('statechange', () => {
   inv('dev_log', { msg: 'audio context ' + AC.state }).catch(() => {});
   if (AC.state !== 'running') waStopAll();
+});
+const resumeAudio = () => {
+  if (AC && AC.state !== 'running') AC.resume().catch(() => {});
+};
+window.addEventListener('focus', resumeAudio);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) resumeAudio();
 });
 function waLoad(mid) {
   const m = P.media[mid];
@@ -3684,6 +3692,15 @@ function loop(now) {
   playbackProject = S.expandMulticam(playSource());
   if (playing) {
     if (AC && AC.currentTime !== waTime) { waTime = AC.currentTime; waAt = now; }
+    if (AC && AC.state !== 'running' && now - waResumeAt >= 500) {
+      waResumeAt = now;
+      AC.resume().catch(() => {});
+    } else if (AC && AC.state === 'running' && now - waAt > 600 && now - waKickAt >= 2000 && !waKickPending) {
+      waKickAt = now;
+      waKickPending = true;
+      inv('dev_log', { msg: `audio context clock stalled ${Math.round(now - waAt)}ms; restarting` }).catch(() => {});
+      AC.suspend().then(() => AC.resume()).catch(() => {}).finally(() => { waKickPending = false; });
+    }
     // The playing clip is the clock (no seeks fighting the decoder); wall time only if it stalls > 0.8 s.
     // Clock: the clip sound being heard (captions then follow the voice), else the playing video.
     // One far from t is stale (a seek just moved t), not a clock.
