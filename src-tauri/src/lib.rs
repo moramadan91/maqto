@@ -583,7 +583,8 @@ fn sidecar(name: &str) -> PathBuf {
 
 #[tauri::command]
 fn build_flavor() -> &'static str {
-    if cfg!(feature = "mas") { "mas" } else { "dmg" }
+    // Windows Store copy = built without the updater (no default features).
+    if cfg!(feature = "mas") { "mas" } else if cfg!(feature = "dmg") { "dmg" } else { "store" }
 }
 
 fn command(bin: &Path) -> Command {
@@ -2321,8 +2322,11 @@ fn whisper_run(app: &AppHandle, pcm: &[f32], lang: &str) -> R<String> {
 pub fn run() {
     #[cfg(feature = "mas")]
     let context = tauri::generate_context!("tauri.mas.conf.json");
-    #[cfg(not(feature = "mas"))]
+    #[cfg(all(not(feature = "mas"), feature = "dmg"))]
     let context = tauri::generate_context!(capabilities = ["dmg-macos-capability.json"]);
+    // Windows Store copy: no updater plugin, so no updater permissions.
+    #[cfg(not(any(feature = "mas", feature = "dmg")))]
+    let context = tauri::generate_context!();
     let b = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init());

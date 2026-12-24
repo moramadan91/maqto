@@ -8607,8 +8607,8 @@ async function updateDialog() {
   }
 }
 $('#bUpd').onclick = updateDialog;
-// the App Store build updates through the store and can't run the external assistant
-inv('build_flavor').then(f => { if (f === 'mas') for (const b of ['#bUpd', '#bAsst']) $(b).style.display = 'none'; }).catch(() => {});
+// store builds update through their store; the App Store build also can't run the external assistant
+inv('build_flavor').then(f => { if (f !== 'dmg') $('#bUpd').style.display = 'none'; if (f === 'mas') $('#bAsst').style.display = 'none'; }).catch(() => {});
 /* ---------- What's new ---------- */
 const whatsNewDialog = $('#whatsNew');
 const whatsNewEntries = cur => MaqtoWhatsNew.WHATS_NEW

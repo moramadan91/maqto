@@ -149,6 +149,30 @@ jobs:
           xcrun stapler staple "$DMG"
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then gh release upload "$GITHUB_REF_NAME" "$DMG" --clobber; fi
 
+      # Microsoft Store copy: same app without the updater, packed as MSIX (the Store signs it). Tested with a throwaway cert.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          STORE_NAME: ${{ secrets.STORE_NAME }}
+          STORE_PUBLISHER: ${{ secrets.STORE_PUBLISHER }}
+          STORE_PUBLISHER_NAME: ${{ secrets.STORE_PUBLISHER_NAME }}
+        run: |
+          npx tauri build --no-bundle -- --no-default-features
+          if ($LASTEXITCODE) { throw "store build exited $LASTEXITCODE" }
+          ./store/pack.ps1 -Out store-test
+          ./store/test.ps1 -Package store-test/Maqto.msix
+          if ($env:STORE_NAME) {
+            ./store/pack.ps1 -Out store-out -Name $env:STORE_NAME -Publisher $env:STORE_PUBLISHER -PublisherName $env:STORE_PUBLISHER_NAME
+          }
+
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: maqto-store
+          path: |
+            store-out/Maqto.msix
+            store-test/Maqto.msix
+
       - uses: actions/upload-artifact@v4
         with:
           name: maqto-${{ matrix.os }}
