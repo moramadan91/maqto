@@ -65,6 +65,28 @@ jobs:
 
       - run: npm test
 
+      # Mac: sign with Developer ID and notarize (tauri reads these env vars). Without the cert secret the build stays ad-hoc.
+      - if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PW: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          [ -n "$CERT" ] || { echo "No APPLE_CERTIFICATE secret: ad-hoc signed build"; exit 0; }
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%s' "$P8" > ~/.appstoreconnect/private_keys/AuthKey_$KEY_ID.p8
+          {
+            echo "APPLE_CERTIFICATE=$CERT"
+            echo "APPLE_CERTIFICATE_PASSWORD=$CERT_PW"
+            echo "APPLE_SIGNING_IDENTITY=Developer ID Application: Mohamed Ramadan Ahmed (9S6TVY3P9Q)"
+            echo "APPLE_API_KEY=$KEY_ID"
+            echo "APPLE_API_ISSUER=$ISSUER"
+            echo "APPLE_API_KEY_PATH=$HOME/.appstoreconnect/private_keys/AuthKey_$KEY_ID.p8"
+          } >> "$GITHUB_ENV"
+
       # Bundling downloads NSIS/WebView2 tools from GitHub, which sometimes answers 504: one retry after a pause.
       - id: tauri1
         continue-on-error: true

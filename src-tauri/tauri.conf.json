@@ -104,7 +104,8 @@
       "infoPlist": "Info.plist",
       "files": {
         "Resources/maqto-doc.icns": "icons/doc/maqto-doc.icns"
-      }
+      },
+      "entitlements": "entitlements/dmg.plist"
     },
     "windows": {
       "nsis": {
