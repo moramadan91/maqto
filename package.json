@@ -3,6 +3,7 @@
   "productName": "Maqto",
   "version": "1.0.56",
   "private": true,
+  "license": "GPL-3.0-only",
   "description": "Desktop video editor: timeline, Arabic auto-captions, text motion, color.",
   "scripts": {
     "dev": "node scripts/fetch-bins.mjs && tauri dev",
