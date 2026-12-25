@@ -26,6 +26,30 @@ fn data_dir() -> PathBuf {
 }
 fn info_path() -> PathBuf { data_dir().join("mcp.json") }
 
+// mcp.json holds the access token: owner-only on unix, also when the file already exists with wider modes.
+fn write_info(body: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true).mode(0o600);
+        let mut f = opts.open(info_path())?;
+        f.write_all(body.as_bytes())?;
+        std::fs::set_permissions(info_path(), std::fs::Permissions::from_mode(0o600))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    std::fs::write(info_path(), body)
+}
+
+pub fn cleanup() {
+    let mine = std::fs::read(info_path()).ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["pid"].as_u64())
+        .is_some_and(|pid| pid == std::process::id() as u64);
+    if mine { let _ = std::fs::remove_file(info_path()); }
+}
+
 pub struct Bridge {
     pending: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
     next: AtomicU64,
@@ -38,7 +62,7 @@ impl Bridge {
         let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
         let token = crate::media_server::random_token();
         let _ = std::fs::create_dir_all(data_dir());
-        let _ = std::fs::write(info_path(), json!({ "port": port, "token": token, "pid": std::process::id() }).to_string());
+        let _ = write_info(&json!({ "port": port, "token": token, "pid": std::process::id() }).to_string());
         let b2 = br.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming().flatten() {
@@ -50,6 +74,9 @@ impl Bridge {
     }
 
     fn handle(&self, mut conn: TcpStream, app: &AppHandle, token: &str) -> std::io::Result<()> {
+        // Bound only the header/body read: a silent client must not hold this thread forever.
+        // Cleared before the up-to-600s wait for the editor's answer below.
+        let _ = conn.set_read_timeout(Some(Duration::from_secs(15)));
         let mut rd = BufReader::new(conn.try_clone()?);
         let mut line = String::new();
         rd.read_line(&mut line)?;
@@ -62,6 +89,7 @@ impl Bridge {
         }
         let mut body = vec![0u8; len.min(64 << 20)];
         rd.read_exact(&mut body)?;
+        let _ = conn.set_read_timeout(None);
         let out = if !ok_path {
             json!({ "error": "bad token" })
         } else {

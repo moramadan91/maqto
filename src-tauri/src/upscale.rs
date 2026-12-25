@@ -1,9 +1,15 @@
 // Real-ESRGAN ncnn-vulkan runs on extracted frames, with their source timing restored at encode.
-use super::{command, err, exe_name, media_source_key, proxy_hash, sidecar, tail, MediaServer, R};
+use super::{command, err, exe_name, media_source_key, proxy_hash, sidecar, MediaServer, R};
+#[cfg(not(feature = "mas"))]
+use super::tail;
 use serde::Deserialize;
 use serde_json::json;
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::fs;
+#[cfg(not(feature = "mas"))]
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+#[cfg(not(feature = "mas"))]
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed}, Arc, Mutex};
@@ -11,6 +17,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 const TOOL: &str = "realesrgan-ncnn-vulkan";
+#[cfg(not(feature = "mas"))]
 const RELEASE: &str = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0";
 const FOOTAGE: &str = "realesrgan-x4plus";
 const ANIMATION: &str = "realesr-animevideov3";
@@ -62,12 +69,16 @@ pub fn upscale_ready(app: AppHandle) -> R<bool> { Ok(installed(&tool_root(&app)?
 #[tauri::command]
 pub fn upscale_remove(app: AppHandle) -> R<()> {
     #[cfg(feature = "mas")]
-    return Ok(());
-    let _transfer = TRANSFER.try_lock().map_err(|_| "Real-ESRGAN installation is busy")?;
-    if ACTIVE_JOB.lock().unwrap().is_some() { return Err("Real-ESRGAN is in use".into()); }
-    remove_tool(&root(&app)?.join("tool"))
+    { let _ = &app; return Ok(()); }
+    #[cfg(not(feature = "mas"))]
+    {
+        let _transfer = TRANSFER.try_lock().map_err(|_| "Real-ESRGAN installation is busy")?;
+        if ACTIVE_JOB.lock().unwrap().is_some() { return Err("Real-ESRGAN is in use".into()); }
+        remove_tool(&root(&app)?.join("tool"))
+    }
 }
 
+#[cfg(not(feature = "mas"))]
 fn remove_tool(dir: &Path) -> R<()> {
     match fs::remove_dir_all(dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

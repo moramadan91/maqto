@@ -20,6 +20,7 @@ mod multicam_sync;
 mod record;
 mod bookmarks;
 mod flow;
+mod cache;
 
 pub fn mcp_stdio() { mcp::serve_stdio() }
 
@@ -861,7 +862,7 @@ fn work_end(state: State<AppState>, id: u32) {
     if let Some(d) = state.dirs.lock().unwrap().remove(&id) { let _ = std::fs::remove_dir_all(d); }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn write_work(state: State<AppState>, request: tauri::ipc::Request) -> R<String> {
     // Export side files (baked colour LUTs, mask images) into a job's work dir.
     let h = request.headers();
@@ -948,7 +949,7 @@ fn sfx_library(app: AppHandle, srv: State<Arc<MediaServer>>) -> R<Value> {
 }
 
 /// Copy every sound under a folder into the library; each file's own folder becomes its category.
-#[tauri::command]
+#[tauri::command(async)]
 fn sfx_import(app: AppHandle, dir: String) -> R<usize> {
     let src = Path::new(&dir);
     let root = app.path().app_data_dir().map_err(err)?.join("sfx");
@@ -981,7 +982,7 @@ fn read_lut(path: String) -> R<String> {
 }
 
 // Raw body: PNG bytes. Headers: x-id (work dir), x-name (fNNNNN.png).
-#[tauri::command]
+#[tauri::command(async)]
 fn write_frame(state: State<AppState>, request: tauri::ipc::Request) -> R<()> {
     let h = request.headers();
     let id: u32 = h.get("x-id").and_then(|v| v.to_str().ok()).and_then(|s| s.parse().ok()).ok_or("x-id")?;
@@ -993,7 +994,7 @@ fn write_frame(state: State<AppState>, request: tauri::ipc::Request) -> R<()> {
 }
 
 // Raw body: recorded audio. Header x-ext: m4a | webm. Saved under app data/recordings.
-#[tauri::command]
+#[tauri::command(async)]
 fn save_recording(app: AppHandle, request: tauri::ipc::Request) -> R<String> {
     let ext = request.headers().get("x-ext").and_then(|v| v.to_str().ok()).unwrap_or("m4a");
     let ext = match ext { "webm" => "webm", "png" => "png", _ => "m4a" };
@@ -1094,10 +1095,10 @@ async fn proxy_render(app: AppHandle, srv: State<'_, Arc<MediaServer>>, args: Ve
                 if jobs.get(j).is_some_and(|s| Arc::ptr_eq(s, &slot)) { jobs.remove(j); }
             }
             let Some(mut child) = child else { let _ = std::fs::remove_file(&tmp); return Err("cancelled".into()) };
-            let st = child.wait().map_err(err)?;
+            let st = child.wait().map_err(|e| { let _ = std::fs::remove_file(&tmp); err(e) })?;
             let e = errs.join().unwrap_or_default();
             if !st.success() { let _ = std::fs::remove_file(&tmp); return Err(tail(&e)); }
-            std::fs::rename(&tmp, &o).map_err(err)
+            std::fs::rename(&tmp, &o).map_err(|e| { let _ = std::fs::remove_file(&tmp); err(e) })
         }).await.map_err(err)??;
     }
     let s = out.to_string_lossy().into_owned();
@@ -1177,7 +1178,7 @@ fn media_proxy_size(app: AppHandle) -> R<u64> {
         .filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_media_proxies(app: AppHandle, state: State<AppState>, path: Option<String>) -> R<()> {
     let active = state.media_proxy.lock().unwrap();
     if active.as_ref().is_some_and(|job| path.as_ref().is_none_or(|p| *p == job.path)) {
@@ -1231,8 +1232,22 @@ fn encode_media_proxy(app: &AppHandle, job: &Mutex<Option<MediaProxyJob>>, args:
     if status.success() { Ok(()) } else { Err(tail(&log)) }
 }
 
+/// `G.toneMap` (graph.js) produces only the empty string or one fixed filter chain:
+/// optional `:tin`/`:pin`/`:min` input tags (in that order) and one of two curves.
+fn tone_map_ok(s: &str) -> bool {
+    if s.is_empty() { return true; }
+    let Some(mut rest) = s.strip_prefix("zscale=t=linear:npl=100") else { return false };
+    for tag in [":tin=bt2020-10", ":pin=bt2020", ":min=bt2020nc"] {
+        if let Some(r) = rest.strip_prefix(tag) { rest = r; }
+    }
+    matches!(rest,
+        ",format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:peak=1:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+        | ",format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
+}
+
 #[tauri::command]
 async fn make_proxy(app: AppHandle, srv: State<'_, Arc<MediaServer>>, path: String, high: bool, tone_map: String, job: String, source_key: String) -> R<String> {
+    if !tone_map_ok(&tone_map) { return Err("Invalid tone map".into()); }
     let srv = srv.inner().clone();
     let dir = media_proxy_dir(&app)?;
     let out = media_proxy_path(&dir, &path, &source_key, high);
@@ -1325,6 +1340,8 @@ async fn picked_file_bytes(app: AppHandle, path: String) -> R<tauri::ipc::Respon
     }).await.map_err(err)?
 }
 
+static FX_NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// Process whole-source audio into a FLAC shared by preview and export.
 /// Voice clean-up uses DeepFilterNet. Legacy keys request RNNoise (d), loudness normalization (n), or extraction (x).
 #[tauri::command]
@@ -1351,13 +1368,19 @@ async fn audio_fx(app: AppHandle, srv: State<'_, Arc<MediaServer>>, path: String
     let o = out.clone();
     if !out.exists() {
         tauri::async_runtime::spawn_blocking(move || -> R<()> {
-            let tmp = o.with_extension("part.flac");
+            // unique per call: two concurrent calls for the same key must not share a temp file
+            let n = FX_NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let tmp = o.with_extension(format!("{}-{n}.part.flac", std::process::id()));
             // relative model path: Windows drive colons would need escaping inside the filter string
-            let r = command(&sidecar("ffmpeg")).current_dir(&res)
-                .args(["-hide_banner", "-y", "-i", &path, "-vn", "-af", &af, "-c:a", "flac"])
-                .arg(&tmp).stdin(Stdio::null()).output().map_err(err)?;
-            if !r.status.success() { return Err(tail(&String::from_utf8_lossy(&r.stderr))); }
-            std::fs::rename(&tmp, &o).map_err(err)
+            let result = (|| -> R<()> {
+                let r = command(&sidecar("ffmpeg")).current_dir(&res)
+                    .args(["-hide_banner", "-y", "-i", &path, "-vn", "-af", &af, "-c:a", "flac"])
+                    .arg(&tmp).stdin(Stdio::null()).output().map_err(err)?;
+                if !r.status.success() { return Err(tail(&String::from_utf8_lossy(&r.stderr))); }
+                std::fs::rename(&tmp, &o).map_err(err)
+            })();
+            if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+            result
         }).await.map_err(err)??;
     }
     let s = out.to_string_lossy().into_owned();
@@ -1573,30 +1596,36 @@ async fn model_download(app: AppHandle, model: String) -> R<()> {
         let mut r = res.into_reader();
         let mut buf = vec![0u8; 1 << 16];
         let (mut got, mut last) = (0u64, 0f64);
-        loop {
-            let n = r.read(&mut buf).map_err(err)?;
-            if n == 0 { break; }
-            got = got.checked_add(n as u64).ok_or("model too large")?;
-            if got > max {
-                drop(w);
-                let _ = std::fs::remove_file(&part);
-                return Err(format!("model download exceeds {max} bytes"));
+        let result = (|| -> R<()> {
+            loop {
+                let n = r.read(&mut buf).map_err(err)?;
+                if n == 0 { break; }
+                got = got.checked_add(n as u64).ok_or("model too large")?;
+                if got > max { return Err(format!("model download exceeds {max} bytes")); }
+                w.write_all(&buf[..n]).map_err(err)?;
+                if total > 0.0 && got as f64 / total - last > 0.005 {
+                    last = got as f64 / total;
+                    let _ = app.emit("progress", json!({ "label": "model", "p": last }));
+                }
             }
-            w.write_all(&buf[..n]).map_err(err)?;
-            if total > 0.0 && got as f64 / total - last > 0.005 {
-                last = got as f64 / total;
-                let _ = app.emit("progress", json!({ "label": "model", "p": last }));
-            }
-        }
-        w.flush().map_err(err)?;
+            w.flush().map_err(err)
+        })();
         drop(w);
+        if let Err(e) = result {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
         if let Some(t) = expected {
             if got != t {
                 let _ = std::fs::remove_file(&part);
                 return Err(format!("Download incomplete ({got} of {t} bytes)"));
             }
         }
-        std::fs::rename(part, file).map_err(err)
+        if let Err(e) = std::fs::rename(&part, &file) {
+            let _ = std::fs::remove_file(&part);
+            return Err(err(e));
+        }
+        Ok(())
     }).await.map_err(err)?
 }
 
@@ -1703,6 +1732,7 @@ async fn font_fetch(app: AppHandle, family: String) -> R<Vec<String>> {
     }).await.map_err(err)?
 }
 
+#[cfg(not(all(target_os = "macos", feature = "mas")))]
 fn find_whisper() -> Option<PathBuf> {
     // shortcut: falls back to a system whisper.cpp (brew install whisper-cpp); bundle whisper-cli as a sidecar before wide release.
     let bundled = sidecar("whisper-cli");
@@ -1838,6 +1868,7 @@ fn cleanup(st: &AppState, recorder: &record::Recorder) {
     mblur::cleanup(); stabilize::cleanup(); scenes::cleanup(); assistant::cleanup();
     depth::cleanup(); upscale::cleanup(); migan::cleanup(); sam2::cleanup(); translation::cleanup();
     piper::cleanup(); voice_clean::cleanup(); stems::cleanup();
+    matte::cleanup(); rife::cleanup(); mcp::cleanup();
     // those workers poll their stop flag every 40-150 ms and kill their own ffmpeg/tool; give them that time before exit
     std::thread::sleep(std::time::Duration::from_millis(300));
     recorder.cleanup();
@@ -2374,7 +2405,7 @@ pub fn run() {
             piper::piper_ready, piper::piper_download, piper::piper_remove, piper::piper_cancel, piper::piper_synthesize,
             voice_clean::voice_clean_ready, voice_clean::voice_clean_download, voice_clean::voice_clean_remove, voice_clean::voice_clean_cancel,
             probe, save_project, save_chapters, save_srt, save_png, save_timeline, read_timeline, open_project, recovery_path, work_begin, work_end, write_frame, export_run, loudness_measure, audio_fx, sync_multicam, speech_regions, stabilize::video_stab, stabilize::cancel_video_stab, mblur::video_mblur, mblur::cancel_video_mblur, proxy_render, write_work, read_lut, lut_library, lut_add, lut_remove, sfx_library, sfx_import, overlay_library,
-            cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, picked_file_bytes, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, bg_export_begin, bg_export_progress, bg_export_end, speech_to_text, apple_sign_in, web_auth, passkey_register, passkey_assert, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw, flow::flow_raw, build_flavor, bookmarks::bookmark_add
+            cancel, take_open_file, model_ready, model_download, model_remove, transcribe, save_recording, dev_demo, dev_log, media_base, quit_app, splash_show, splash_done, path_exists, gray_frames, picked_file_bytes, make_proxy, cancel_media_proxy, media_proxy_info, media_proxy_size, delete_media_proxies, proxy_cancel, system_fonts, fonts_downloaded, font_fetch, mcp::mcp_reply, rife::rife_ready, rife::rife_download, rife::rife_remove, rife::rife_make, rife::rife_cancel, matte::matte_ready, matte::matte_download, matte::matte_remove, matte::matte_make, matte::matte_cancel, stems::stems_ready, stems::stems_download, stems::stems_remove, stems::stems_make, stems::stems_raw, assistant::assistant_ready, assistant::assistant_ask, assistant::assistant_stop, save_to_photos, bg_export_begin, bg_export_progress, bg_export_end, speech_to_text, apple_sign_in, web_auth, passkey_register, passkey_assert, whisper_words, matte::cut_ready, matte::cut_download, matte::cut_raw, matte::slow_raw, flow::flow_raw, build_flavor, bookmarks::bookmark_add
         ])
         .setup(|app| {
             #[cfg(all(target_os = "macos", feature = "mas"))]
@@ -2391,6 +2422,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_menu(app_menu(app.handle())?)?;
             app.manage(mcp::Bridge::start(app.handle().clone()));
+            cache::start(app.handle().clone());
             // the editor UI is drawn at 80%: denser, closer to other desktop editors (all page coordinates scale with it).
             // Desktop only: the phone UI is laid out for its own screen.
             #[cfg(desktop)]
@@ -2405,10 +2437,10 @@ pub fn run() {
             std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(6)); splash_done(h); });
             Ok(())
         })
-        .on_page_load(|webview, payload| {
+        .on_page_load(|_webview, _payload| {
             #[cfg(target_os = "ios")]
-            if payload.event() == tauri::webview::PageLoadEvent::Finished && webview.label() == "main" {
-                let _ = webview.with_webview(|wv| configure_ios_page_scroll(wv.inner()));
+            if _payload.event() == tauri::webview::PageLoadEvent::Finished && _webview.label() == "main" {
+                let _ = _webview.with_webview(|wv| configure_ios_page_scroll(wv.inner()));
             }
         })
         .on_window_event(|w, e| if w.label() == "main" { match e {
@@ -2474,6 +2506,36 @@ fn migrate_dir(old: &std::path::Path, new: &std::path::Path) {
         if !to.exists() { let _ = std::fs::rename(e.path(), to); }
     }
 }
+#[cfg(test)]
+mod tone_map_tests {
+    use super::tone_map_ok;
+    #[test]
+    fn accepts_exactly_graph_js_values() {
+        assert!(tone_map_ok(""));
+        let tags = [":tin=bt2020-10", ":pin=bt2020", ":min=bt2020nc"];
+        for mask in 0..8 {
+            let input: String = tags.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, t)| *t).collect();
+            for curve in ["mobius:peak=1", "hable"] {
+                let s = format!("zscale=t=linear:npl=100{input},format=gbrpf32le,zscale=p=bt709,tonemap=tonemap={curve}:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p");
+                assert!(tone_map_ok(&s), "{s}");
+            }
+        }
+    }
+    #[test]
+    fn rejects_anything_else() {
+        let good = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
+        for bad in [
+            "format=yuv420p",
+            "zscale=t=linear:npl=100,format=gbrpf32le",
+            "zscale=t=linear:npl=100:min=bt2020nc:pin=bt2020,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p",
+            "zscale=t=linear:npl=100:pin=bt2020:pin=bt2020,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p",
+        ] { assert!(!tone_map_ok(bad), "{bad}"); }
+        assert!(!tone_map_ok(&format!("{good},drawtext=text=hi")));
+        assert!(!tone_map_ok(&format!("{good} ")));
+        assert!(!tone_map_ok(&good.replace("hable", "reinhard:contrast=10")));
+    }
+}
+
 #[cfg(test)]
 mod migrate_tests {
     use super::migrate_dir;

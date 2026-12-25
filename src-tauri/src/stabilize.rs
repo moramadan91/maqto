@@ -1,5 +1,5 @@
 use super::{
-    background_command, command, err, media_source_key, probe_one, proxy_hash, sidecar, tail,
+    background_command, command, err, media_source_key, probe_one, proxy_hash, sidecar, tail, tone_map_ok,
     AppHandle, Emitter, Manager, MediaServer, R, State,
 };
 use serde::Deserialize;
@@ -160,6 +160,7 @@ fn transform_filter(vidstab: bool, smooth: u8, zoom: bool) -> String {
 fn render(
     job: &Job, app: &AppHandle, bin: &Path, work: &Path, req: &Request, vidstab: bool, source: &serde_json::Value,
 ) -> R<()> {
+    if req.tone_map.as_deref().is_some_and(|s| !tone_map_ok(s)) { return Err("Invalid tone map".into()); }
     let base = ["-v", "error", "-nostdin", "-y", "-nostats", "-progress", "pipe:1",
         "-filter_threads", "2", "-threads", "2", "-i", &req.path, "-map", "0:V:0", "-an", "-sn", "-dn"];
     let duration = source["dur"].as_f64().unwrap_or(0.0);

@@ -79,8 +79,8 @@ mod apple {
         let buffer = unsafe { Retained::retain(out).ok_or("flow: CoreVideo returned a null pixel buffer")? };
         let status = unsafe { CVPixelBufferLockBaseAddress(&buffer, CVPixelBufferLockFlags::empty()) };
         if status != kCVReturnSuccess { return Err(cv_error(status, "pixel buffer lock")); }
-        let base = unsafe { CVPixelBufferGetBaseAddress(&buffer).cast::<u8>() };
-        let stride = unsafe { CVPixelBufferGetBytesPerRow(&buffer) };
+        let base = CVPixelBufferGetBaseAddress(&buffer).cast::<u8>();
+        let stride = CVPixelBufferGetBytesPerRow(&buffer);
         if base.is_null() || stride < w * 4 {
             unsafe { CVPixelBufferUnlockBaseAddress(&buffer, CVPixelBufferLockFlags::empty()); }
             return Err("flow: invalid CoreVideo pixel buffer layout".into());
@@ -139,10 +139,11 @@ mod apple {
         let flow=unsafe { obs.pixelBuffer() };
         let status=unsafe { CVPixelBufferLockBaseAddress(&flow, CVPixelBufferLockFlags::empty()) };
         if status != kCVReturnSuccess { return Err(cv_error(status,"flow buffer lock")); }
-        let fw=unsafe{CVPixelBufferGetWidth(&flow)}; let fh=unsafe{CVPixelBufferGetHeight(&flow)};
-        let stride=unsafe{CVPixelBufferGetBytesPerRow(&flow)}; let base=unsafe{CVPixelBufferGetBaseAddress(&flow).cast::<u8>()};
-        let format=unsafe{CVPixelBufferGetPixelFormatType(&flow)};
-        let bpp=match format { kCVPixelFormatType_TwoComponent32Float => 8, kCVPixelFormatType_TwoComponent16Half => 4, other => {
+        let fw=CVPixelBufferGetWidth(&flow); let fh=CVPixelBufferGetHeight(&flow);
+        let stride=CVPixelBufferGetBytesPerRow(&flow); let base=CVPixelBufferGetBaseAddress(&flow).cast::<u8>();
+        let format=CVPixelBufferGetPixelFormatType(&flow);
+        const F32: u32 = kCVPixelFormatType_TwoComponent32Float; const F16: u32 = kCVPixelFormatType_TwoComponent16Half;
+        let bpp=match format { F32 => 8, F16 => 4, other => {
             unsafe{CVPixelBufferUnlockBaseAddress(&flow,CVPixelBufferLockFlags::empty());}
             return Err(format!("flow: unsupported Vision flow pixel format '{}' (0x{other:08x})", fourcc(other)));
         }};

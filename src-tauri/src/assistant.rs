@@ -1,14 +1,25 @@
 // In-app assistant: runs the user's own Claude Code CLI (their login, their plan) headless, with only this
 // app's MCP tools (`maqto --mcp`), and streams its JSON events to the page.
-use super::{err, R};
+use super::R;
+#[cfg(not(feature = "mas"))]
+use super::err;
+#[cfg(not(feature = "mas"))]
 use serde_json::{json, Value};
+#[cfg(not(feature = "mas"))]
 use std::collections::HashMap;
+#[cfg(not(feature = "mas"))]
 use std::io::{BufRead, BufReader, Read};
+#[cfg(not(feature = "mas"))]
 use std::path::PathBuf;
+#[cfg(not(feature = "mas"))]
 use std::process::{Child, Command, Stdio};
+#[cfg(not(feature = "mas"))]
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::AppHandle;
+#[cfg(not(feature = "mas"))]
+use tauri::{Emitter, Manager};
 
+#[cfg(not(feature = "mas"))]
 static RUNNING: Mutex<Option<HashMap<String, Child>>> = Mutex::new(None);
 
 /// Apps started from the Dock/Explorer don't get the shell PATH, so look where the installers put it.
@@ -34,6 +45,7 @@ pub fn assistant_ready() -> bool {
     find_claude().is_some()
 }
 
+#[cfg(not(feature = "mas"))]
 const SYSTEM: &str = "You are the assistant inside Maqto, a video editor open on the user's screen. \
 The maqto tools edit the open project live; start with get_project and catalog when you need to know what is there, \
 and check visual work with preview. Do what the user asks with those tools, then answer in one or two short sentences \
@@ -64,13 +76,15 @@ pub async fn assistant_ask(app: AppHandle, prompt: String, session: Option<Strin
         #[cfg(windows)]
         { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
         let mut child = cmd.spawn().map_err(err)?;
-        let (out, mut er) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
-        RUNNING.lock().unwrap().get_or_insert_with(HashMap::new).insert(job.clone(), child);
+        let out = child.stdout.take().unwrap();
+        // Drain stderr from the start: reading it only after stdout ends deadlocks on a chatty stderr.
+        let err_thr = child.stderr.take().map(|mut er| std::thread::spawn(move || { let mut s = String::new(); let _ = er.read_to_string(&mut s); s }));
+        let old = RUNNING.lock().unwrap().get_or_insert_with(HashMap::new).insert(job.clone(), child);
+        if let Some(mut c) = old { let _ = c.kill(); let _ = c.wait(); }
         for line in BufReader::new(out).lines().map_while(Result::ok) {
             if let Ok(ev) = serde_json::from_str::<Value>(&line) { let _ = app.emit("assistant-ev", json!({ "job": job, "ev": ev })); }
         }
-        let mut e = String::new();
-        let _ = er.read_to_string(&mut e);
+        let e = err_thr.and_then(|h| h.join().ok()).unwrap_or_default();
         let child = RUNNING.lock().unwrap().as_mut().and_then(|m| m.remove(&job));
         let ok = child.map(|mut c| c.wait().map(|s| s.success()).unwrap_or(false)).unwrap_or(true); // gone = stopped
         if ok { Ok(()) } else { Err(super::tail(&e)) }

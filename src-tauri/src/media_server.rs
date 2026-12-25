@@ -8,6 +8,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub struct MediaServer {
     pub base: String,
@@ -91,6 +92,9 @@ impl MediaServer {
     }
 
     fn handle(&self, mut c: TcpStream) -> std::io::Result<()> {
+        // A client that connects and sends nothing must not hold this thread forever.
+        // Read timeout only: no write timeout, a paused <video> legitimately stops reading.
+        let _ = c.set_read_timeout(Some(Duration::from_secs(15)));
         // Read headers (cap 16 KB).
         let mut buf = Vec::new();
         let mut chunk = [0u8; 2048];
@@ -99,6 +103,7 @@ impl MediaServer {
             if n == 0 || buf.len() > 16384 { return Ok(()); }
             buf.extend_from_slice(&chunk[..n]);
         }
+        let _ = c.set_read_timeout(None);
         let req = String::from_utf8_lossy(&buf).to_string();
         let mut lines = req.lines();
         let first: Vec<&str> = lines.next().unwrap_or("").split(' ').collect();

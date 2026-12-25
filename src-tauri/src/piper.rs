@@ -216,6 +216,7 @@ fn unpack(job: &Job, url: &str, stage: &Path, approximate: u64, missing: &str, p
     Ok(unpacked)
 }
 
+#[cfg(not(feature = "mas"))]
 fn prepare_engine(job: &Job, url: &str, dest: &Path, progress: impl Fn(f64)) -> R<()> {
     let stage = Stage::new(dest.parent().unwrap(), "engine")?;
     let unpacked = unpack(job, url, &stage.0, 47_000_000, "piper_engine_unavailable", &progress)?;

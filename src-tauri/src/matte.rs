@@ -4,9 +4,12 @@
 // The matte is a grey video, same timing as the source; preview multiplies it into alpha, export alphamerges it.
 use super::{command, err, sidecar, tail, R};
 use serde_json::json;
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// ONNX Runtime allows one environment per process: every model run shares it
@@ -40,6 +43,44 @@ pub async fn matte_download(app: AppHandle, kind: Option<String>) -> R<()> {
         let url = if is_obj(&kind) { "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx" } else { "https://huggingface.co/Xenova/modnet/resolve/main/onnx/model.onnx" };
         fetch(&app, url, &model(&app, &kind)?, "matte_dl")
     }).await.map_err(err)?
+}
+
+static JOBS: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(Default::default);
+
+fn check_cancel(cancel: &AtomicBool) -> R<()> {
+    if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
+    Ok(())
+}
+
+// A new run for a job replaces the old flag without un-cancelling it; the old
+// run's guard removes only its own flag, never the new run's.
+struct JobGuard { id: String, flag: Arc<AtomicBool> }
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        if let Ok(mut jobs) = JOBS.lock() {
+            if jobs.get(&self.id).is_some_and(|f| Arc::ptr_eq(f, &self.flag)) { jobs.remove(&self.id); }
+        }
+    }
+}
+fn start_job(id: String) -> (JobGuard, Arc<AtomicBool>) {
+    let flag = Arc::new(AtomicBool::new(false));
+    JOBS.lock().unwrap().insert(id.clone(), flag.clone());
+    (JobGuard { id, flag: flag.clone() }, flag)
+}
+
+#[tauri::command]
+pub fn matte_cancel(job: String) {
+    if let Some(flag) = JOBS.lock().unwrap().get(&job) { flag.store(true, Ordering::Relaxed); }
+}
+
+pub fn cleanup() {
+    if let Ok(jobs) = JOBS.lock() { for flag in jobs.values() { flag.store(true, Ordering::Relaxed); } }
+}
+
+// Reap a child ffmpeg on drop, so a failure while building the session cannot leak it.
+struct Kill(Child);
+impl Drop for Kill {
+    fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
 }
 
 // Files being downloaded by `fetch`, so a double click cannot run the same download twice.
@@ -107,8 +148,9 @@ fn part_path(file: &std::path::Path) -> PathBuf {
 
 /// Matte for the whole of `path`. Cached per file.
 #[tauri::command]
-pub async fn matte_make(app: AppHandle, path: String, job: String, kind: Option<String>, full: Option<bool>) -> R<String> {
+pub async fn matte_make(app: AppHandle, path: String, job: String, run: Option<String>, kind: Option<String>, full: Option<bool>) -> R<String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let (_guard, cancel) = start_job(run.unwrap_or_else(|| job.clone()));
         let pr = super::probe_one(&path)?;
         let (w, h, fps, dur) = (pr["w"].as_u64().unwrap_or(0) as u32, pr["h"].as_u64().unwrap_or(0) as u32, pr["fps"].as_f64().unwrap_or(0.0), pr["dur"].as_f64().unwrap_or(0.0));
         use std::hash::{Hash, Hasher};
@@ -119,7 +161,8 @@ pub async fn matte_make(app: AppHandle, path: String, job: String, kind: Option<
         (&path, mt, if obj { "birefnet1" } else { "modnet1" }, full).hash(&mut hs);
         let dir = app.path().app_data_dir().map_err(err)?.join("matte");
         std::fs::create_dir_all(&dir).map_err(err)?;
-        let out = dir.join(format!("{:016x}.mp4", hs.finish()));
+        let hash = hs.finish();
+        let out = dir.join(format!("{hash:016x}.mp4"));
         let srv = app.state::<std::sync::Arc<super::MediaServer>>();
         if !out.exists() {
             // model input: MODNet short side 512, both sides multiples of 32; BiRefNet a fixed 1024 square (squashed; the matte is stretched back)
@@ -128,18 +171,23 @@ pub async fn matte_make(app: AppHandle, path: String, job: String, kind: Option<
             let fps = if fps > 1.0 { fps } else { 30.0 };
             let step = if full { 1 } else { (fps / 6.0).round().max(1.0) as u64 };
             let s = |x: &str| x.to_string();
-            let mut dec = command(&sidecar("ffmpeg")).args([s("-v"), s("error"), s("-i"), path.clone(), s("-map"), s("0:v:0"), s("-vf"), format!("scale={mw}:{mh}:flags=area,format=rgb24"),
-                s("-r"), format!("{fps:.4}"), s("-f"), s("rawvideo"), s("-")]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(err)?;
-            let tmp = out.with_extension("part.mp4");
-            let mut enc = command(&sidecar("ffmpeg")).args([s("-v"), s("error"), s("-y"), s("-f"), s("rawvideo"), s("-pix_fmt"), s("gray"), s("-s"), format!("{mw}x{mh}"),
+            let tmpn = PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let tmp = out.with_file_name(format!("{hash:016x}.{}-{tmpn}.part.mp4", std::process::id()));
+            let result = (|| -> R<()> {
+            let mut dec = Kill(command(&sidecar("ffmpeg")).args([s("-v"), s("error"), s("-i"), path.clone(), s("-map"), s("0:v:0"), s("-vf"), format!("scale={mw}:{mh}:flags=area,format=rgb24"),
+                s("-r"), format!("{fps:.4}"), s("-f"), s("rawvideo"), s("-")]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(err)?);
+            let mut enc = Kill(command(&sidecar("ffmpeg")).args([s("-v"), s("error"), s("-y"), s("-f"), s("rawvideo"), s("-pix_fmt"), s("gray"), s("-s"), format!("{mw}x{mh}"),
                 s("-framerate"), format!("{fps:.4}"), s("-i"), s("-"), s("-c:v"), s("libx264"), s("-preset"), s("fast"), s("-crf"), s("10"), s("-g"), s("15"), s("-pix_fmt"), s("yuv420p"),
-                tmp.to_string_lossy().into_owned()]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(err)?;
+                tmp.to_string_lossy().into_owned()]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(err)?);
+            let enc_err = enc.0.stderr.take().map(|mut e| std::thread::spawn(move || { let mut s = String::new(); let _ = e.read_to_string(&mut s); s }));
+            check_cancel(&cancel)?;
             let env = ort_env()?;
             let mut b = ort::session::Session::builder(&env).map_err(err)?;
             // ort picks CoreML on macOS by default; BiRefNet's Neural Engine compile never finishes there, CPU is ~2.8 s a frame
             if obj { b = b.with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU).map_err(err)?; }
             let mut sess = b.commit_from_file(model(&app, &kind)?).map_err(err)?;
-            let (mut so, mut si) = (dec.stdout.take().unwrap(), enc.stdin.take().unwrap());
+            check_cancel(&cancel)?;
+            let (mut so, mut si) = (dec.0.stdout.take().unwrap(), enc.0.stdin.take().unwrap());
             let (n, total) = (mw * mh, (dur * fps).max(1.0));
             let (mut rgb, mut x, mut g) = (vec![0u8; n * 3], vec![0f32; n * 3], vec![0u8; n]);
             let (mut done, mut prev, mut held) = (0f64, Vec::<u8>::new(), 0u64);
@@ -147,12 +195,15 @@ pub async fn matte_make(app: AppHandle, path: String, job: String, kind: Option<
             const SD: [f32; 3] = [0.229, 0.224, 0.225];
             let res = (|| -> R<()> {
                 while so.read_exact(&mut rgb).is_ok() {
+                    check_cancel(&cancel)?;
                     done += 1.0;
                     // objects: frames between model runs wait, then get a blend of the two mattes around them
                     if (done as u64 - 1) % step != 0 { held += 1; continue; }
                     for i in 0..n { for c in 0..3 { let v = rgb[i * 3 + c] as f32; x[c * n + i] = if obj { (v / 255.0 - MEAN[c]) / SD[c] } else { v / 127.5 - 1.0 }; } }
+                    check_cancel(&cancel)?;
                     let t = ort::value::Tensor::from_array(([1usize, 3, mh, mw], x.clone())).map_err(err)?;
                     let o = sess.run(ort::inputs![t]).map_err(err)?;
+                    check_cancel(&cancel)?;
                     let (_, a) = o[0].try_extract_tensor::<f32>().map_err(err)?;
                     for i in 0..n { let v = if obj { 1.0 / (1.0 + (-a[i]).exp()) } else { a[i] }; g[i] = (v.clamp(0.0, 1.0) * 255.0).round() as u8; }
                     for j in 1..=held {
@@ -165,17 +216,24 @@ pub async fn matte_make(app: AppHandle, path: String, job: String, kind: Option<
                     prev.clone_from(&g);
                     if obj || done as u64 % 10 == 0 { let _ = app.emit("matteprog", json!({ "job": job, "p": (done / total).min(0.99) })); }
                 }
+                check_cancel(&cancel)?;
                 for _ in 0..held { si.write_all(&prev).map_err(err)?; } // tail after the last model run
                 Ok(())
             })();
             drop(si);
-            let _ = dec.wait();
-            let mut e = String::new();
-            let _ = enc.stderr.take().unwrap().read_to_string(&mut e);
-            let st = enc.wait().map_err(err)?;
-            if let Err(x) = res { let _ = std::fs::remove_file(&tmp); return Err(x); }
-            if !st.success() || done < 1.0 { let _ = std::fs::remove_file(&tmp); return Err(format!("matte: {}", tail(&e))); }
+            drop(so);
+            if res.is_err() { let _ = dec.0.kill(); }
+            let _ = dec.0.wait();
+            let e = enc_err.and_then(|h| h.join().ok()).unwrap_or_default();
+            let st = enc.0.wait().map_err(err)?;
+            if let Err(x) = res { return Err(x); }
+            if !st.success() || done < 1.0 { return Err(format!("matte: {}", tail(&e))); }
+            check_cancel(&cancel)?;
             std::fs::rename(&tmp, &out).map_err(err)?;
+            Ok(())
+            })();
+            if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+            result?;
         }
         let p = out.to_string_lossy().into_owned();
         srv.allow(&p);
@@ -311,6 +369,21 @@ pub async fn slow_raw(request: tauri::ipc::Request<'_>) -> R<tauri::ipc::Respons
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_job_id_new_run_survives_old_finish() {
+        let (_old_guard, old_flag) = start_job("test-shared".into());
+        let (new_guard, new_flag) = start_job("test-shared".into());
+        drop(_old_guard);
+        // old finishing must not unregister the new run, nor cancel it
+        assert!(JOBS.lock().unwrap().get("test-shared").is_some_and(|f| Arc::ptr_eq(f, &new_flag)));
+        assert!(!new_flag.load(Ordering::Relaxed));
+        matte_cancel("test-shared".into());
+        assert!(new_flag.load(Ordering::Relaxed));
+        assert!(!old_flag.load(Ordering::Relaxed));
+        drop(new_guard);
+        assert!(JOBS.lock().unwrap().get("test-shared").is_none());
+    }
 
     #[test]
     fn part_names_are_unique() {

@@ -3,6 +3,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
+#[cfg(not(feature = "mas"))]
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,10 +13,12 @@ use std::time::{Duration, SystemTime};
 
 const VERSION: &str = "0.5.6";
 const POLL: Duration = Duration::from_millis(50);
+#[cfg(not(feature = "mas"))]
 const DOWNLOAD: &str = "download";
 static JOBS: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(Mutex::default);
 static PROCESS: Mutex<()> = Mutex::new(());
 
+#[cfg(not(feature = "mas"))]
 fn asset(os: &str, arch: &str) -> Option<String> {
     let target = match (os, arch) {
         ("macos", "aarch64") => "aarch64-apple-darwin",
@@ -47,16 +50,19 @@ pub fn voice_clean_ready(app: AppHandle) -> R<Option<bool>> {
 #[tauri::command]
 pub fn voice_clean_remove(app: AppHandle) -> R<()> {
     #[cfg(feature = "mas")]
-    return Ok(());
-    let jobs = JOBS.lock().unwrap();
-    if jobs.contains_key(DOWNLOAD) { return Err("DeepFilterNet is downloading".into()); }
-    if let Some(path) = tool(&app)? {
-        match fs::remove_file(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            result => result.map_err(err)?,
+    { let _ = &app; return Ok(()); }
+    #[cfg(not(feature = "mas"))]
+    {
+        let jobs = JOBS.lock().unwrap();
+        if jobs.contains_key(DOWNLOAD) { return Err("DeepFilterNet is downloading".into()); }
+        if let Some(path) = tool(&app)? {
+            match fs::remove_file(path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                result => result.map_err(err)?,
+            }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 struct Job {

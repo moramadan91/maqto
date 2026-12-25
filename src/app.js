@@ -1,7 +1,6 @@
 'use strict';
-window.addEventListener('error', e => window.__TAURI__?.core.invoke('dev_log', { msg: `${e.message} @${e.lineno}` }));
 window.addEventListener('unhandledrejection', e => window.__TAURI__?.core.invoke('dev_log', { msg: 'rejection: ' + (e.reason && ((e.reason.message ? e.reason.message + ' ' : '') + (e.reason.stack || e.reason))) }));
-window.addEventListener('error', e => window.__TAURI__?.core.invoke('dev_log', { msg: 'error: ' + (e.error?.stack || e.message) }));
+window.addEventListener('error', e => window.__TAURI__?.core.invoke('dev_log', { msg: 'error: ' + (e.error?.stack || `${e.message} @${e.lineno}`) }));
 const S = window.MaqtoShared, G = window.MaqtoGraph, I18N = window.MaqtoI18n, ICONS = window.MaqtoIcons;
 const interchange = window.MaqtoInterchange;
 // names of the rich clip animations (anims.js) and their groups
@@ -28,6 +27,7 @@ document.addEventListener('input', e => {
 $$('input[type=range]').forEach(paintRange);
 const uid = () => Math.random().toString(36).slice(2, 10);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const cssFont = s => String(s).replace(/['"\\;{}<>]/g, ''); // for CSS font-family values only, never the shown label
 const icon = n => `<svg class="ic" viewBox="0 0 24 24">${ICONS[n] || ''}</svg>`;
 const IS_MAC = /Mac/.test(navigator.userAgent);
 const HAS_VISION_FLOW = IS_MAC;
@@ -231,7 +231,7 @@ function fontPicker(it) {
           else sample.classList.add('no-preview');
         });
       } else {
-        for (const label of row.querySelectorAll('.fn, .fs')) label.style.fontFamily = `"${family}", Cairo`;
+        for (const label of row.querySelectorAll('.fn, .fs')) label.style.fontFamily = `"${cssFont(family)}", Cairo`;
       }
     }
     if (mounted.has(active)) input.setAttribute('aria-activedescendant', mounted.get(active).id);
@@ -365,7 +365,7 @@ const MEDIA_EXT = ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'avi', 'mp3', 'wav', 'm4a
 
 /* ---------- language ---------- */
 let LANG = (() => { try { return localStorage.getItem('kadr.lang') || 'ar'; } catch { return 'ar'; } })();
-const tr = (k, vars) => { let s = (I18N[LANG] && I18N[LANG][k]) ?? I18N.en[k] ?? k; if (vars) for (const v in vars) s = s.replace('{' + v + '}', vars[v]); return s; };
+const tr = (k, vars) => { let s = (I18N[LANG] && I18N[LANG][k]) ?? I18N.en[k] ?? k; if (vars) for (const v in vars) s = s.replaceAll('{' + v + '}', () => vars[v]); return s; };
 function applyLang() {
   document.documentElement.lang = LANG;
   document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr';
@@ -387,6 +387,32 @@ function newProject() {
       { id: 'v1', kind: 'video' }, { id: 'a1', kind: 'audio' }, { id: 'a2', kind: 'audio' },
     ],
   };
+}
+function repairProject(p) {
+  p.items = Array.isArray(p.items) ? p.items.filter(x => x && typeof x === 'object') : [];
+  p.media = p.media && typeof p.media === 'object' && !Array.isArray(p.media) ? p.media : {};
+  for (const id of Object.keys(p.media)) if (!p.media[id] || typeof p.media[id] !== 'object') delete p.media[id];
+  const miss = new Map();
+  for (const it of p.items) {
+    if (isText(it)) continue; // text/stickers need no media entry
+    it.media ||= 'lost_' + it.id;
+    if (p.media[it.media]) continue;
+    const e = miss.get(it.media) || { it, dur: 0 };
+    e.dur = Math.max(e.dur, num(it.in, 0) + num(it.dur, 0) * num(it.speed, 1));
+    miss.set(it.media, e);
+  }
+  const made = [];
+  for (const [id, { it, dur }] of miss) {
+    const w = num(p.w, 0), h = num(p.h, 0), base = { name: tr('mediaOffline'), path: '', w, h, dur, fps: p.fps };
+    if (it.fill) p.media[id] = { ...base, kind: 'image', fill: true }; // fill layer: it.fill on the item carries the look
+    else if (String(id).startsWith('adj_')) p.media[id] = { ...base, kind: 'image', adj: true }; // adj layer: fx/preset on the item carries the effect
+    else {
+      const audio = (Array.isArray(p.tracks) ? p.tracks : []).find(x => x.id === it.track)?.kind === 'audio';
+      p.media[id] = { ...base, kind: audio ? 'audio' : 'video' };
+      made.push(id);
+    }
+  }
+  return made;
 }
 let P = newProject(), projectPath = null, dirty = false;
 let offline = new Set(); // media ids whose file is gone; drawn as a "Media offline" card, never dropped
@@ -466,10 +492,11 @@ const smoothSlow = it => !!it.smooth && (S.hasCurve(it) ? it.curve.pts.some(p =>
 // AI in-between frames (RIFE): a high-frame-rate copy of the clip's source range, made once per range
 let rifeTool = false;
 inv('rife_ready').then(v => (rifeTool = v), () => {});
-const rifeOk = new Map(), rifePath = new Map(), rifeSources = new Map();
+const rifeOk = new Map(), rifePath = new Map(), rifeSources = new Map(), rifeJobs = new Map();
+let jobRun = 0; // each run gets its own id, so cancelling one never stops a newer run of the same clip
 const rifeFactor = it => clamp(Math.ceil(1 / Math.max(0.125, S.hasCurve(it) ? Math.min(...it.curve.pts.map(p => p[1])) : num(it.speed, 1))), 2, 8);
 const rifeKey = (it, m = media(it)) => JSON.stringify([m.path, G.toneMap(m), +num(it.in, 0).toFixed(3), +S.srcLen(it).toFixed(3), rifeFactor(it)]);
-async function makeRife(it, m) {
+async function makeRife(it, m, run) {
   const filter = G.toneMap(m), len = S.srcLen(it), factor = rifeFactor(it);
   let path = m.path, start = num(it.in, 0);
   if (filter) {
@@ -480,8 +507,10 @@ async function makeRife(it, m) {
     if (!rifeSources.has(key)) rifeSources.set(key, inv('proxy_render', { args }).finally(() => rifeSources.delete(key)));
     path = await rifeSources.get(key);
     start = 0;
+    const rk = rifeKey(it, m);
+    if (!exporting && !queueRunning && !rifeNeeded(rk)) throw new Error('cancelled');
   }
-  return inv('rife_make', { path, start, len, factor, job: it.id });
+  return inv('rife_make', { path, start, len, factor, job: it.id, run });
 }
 // path of the AI copy, '' while it is being made, null when not used (tool missing, not slow, failed)
 function rifeFor(it, m = media(it)) {
@@ -489,8 +518,16 @@ function rifeFor(it, m = media(it)) {
   const k = rifeKey(it, m);
   if (rifePath.has(k)) return rifePath.get(k);
   if (!rifeOk.has(k)) {
-    rifeOk.set(k, makeRife(it, m)
-      .then(p => { rifePath.set(k, p); needsDraw = true; pxPaint(it.id); return p; }, e => { rifePath.set(k, null); toast(cleanErr(e)); return null; }));
+    const run = `${it.id}#${++jobRun}`;
+    rifeJobs.set(k, run);
+    const pr = makeRife(it, m, run)
+      .then(p => { rifePath.set(k, p); if (rifeJobs.get(k) === run) rifeJobs.delete(k); needsDraw = true; pxPaint(it.id); return p; },
+        e => {
+          if (rifeJobs.get(k) === run) rifeJobs.delete(k);
+          if (cleanErr(e) === 'cancelled') { if (rifeOk.get(k) === pr) rifeOk.delete(k); needsDraw = true; return null; }
+          rifePath.set(k, null); toast(cleanErr(e)); return null;
+        });
+    rifeOk.set(k, pr);
   }
   return '';
 }
@@ -1343,18 +1380,37 @@ function objectPointer(e) {
 const matteTool = {};
 const mtKind = it => (it.rmbgKind === 'object' ? 'object' : 'person');
 for (const k of ['person', 'object']) inv('matte_ready', { kind: k }).then(v => (matteTool[k] = v), () => {});
-const matteOk = new Map(), mattePath = new Map(), matteProg = new Map();
+const matteOk = new Map(), mattePath = new Map(), matteProg = new Map(), matteJobs = new Map();
 function matteFor(it, m = media(it)) {
   if (!it.rmbg || m?.kind !== 'video' || !matteTool[mtKind(it)]) return null;
   const k = mtKey(it, m);
   if (mattePath.has(k)) return mattePath.get(k);
-  if (!matteOk.has(k)) matteOk.set(k, inv('matte_make', { path: m.path, job: it.id, kind: mtKind(it), full: !!it.rmbgFull })
-    .then(p => { mattePath.set(k, p); needsDraw = true; if (inspTab === 'tVideo') inspector(); return p; }, e => { mattePath.set(k, null); toast(cleanErr(e)); return null; }));
+  if (!matteOk.has(k)) {
+    const run = `${it.id}#${++jobRun}`;
+    matteJobs.set(k, run);
+    const pr = inv('matte_make', { path: m.path, job: it.id, run, kind: mtKind(it), full: !!it.rmbgFull })
+      .then(p => { mattePath.set(k, p); if (matteJobs.get(k) === run) matteJobs.delete(k); needsDraw = true; if (inspTab === 'tVideo') inspector(); return p; },
+        e => {
+          if (matteJobs.get(k) === run) matteJobs.delete(k);
+          if (cleanErr(e) === 'cancelled') { if (matteOk.get(k) === pr) matteOk.delete(k); needsDraw = true; return null; }
+          mattePath.set(k, null); toast(cleanErr(e)); return null;
+        });
+    matteOk.set(k, pr);
+  }
   return '';
 }
 const mtKey = (it, m) => m.path + '|' + mtKind(it) + (mtKind(it) === 'object' && it.rmbgFull ? '|full' : '');
 const matteWait = (it, m) => (matteFor(it, m), matteOk.get(mtKey(it, m)) || Promise.resolve(null));
-TA.event.listen('matteprog', e => { matteProg.set(e.payload.job, e.payload.p); const b = document.querySelector(`[data-mtbar="${e.payload.job}"]`); if (b) { b.style.setProperty('--p', e.payload.p); b.querySelector('em').textContent = tr('mtPrep').replace('{p}', Math.round(e.payload.p * 100)); } });
+// Multicam clips run jobs on their angles, so look at the expanded items.
+const jobNeeded = test => S.expandMulticam(P).items.some(it => { const m = media(it); return m && test(it, m); });
+const matteNeeded = k => jobNeeded((it, m) => it.rmbg && m.kind === 'video' && mtKey(it, m) === k);
+const rifeNeeded = k => jobNeeded((it, m) => smoothSlow(it) && rifeKey(it, m) === k);
+function cancelStaleJobs() {
+  if (exporting || queueRunning) return;
+  for (const [k, job] of matteJobs) if (!matteNeeded(k)) { matteJobs.delete(k); inv('matte_cancel', { job }).catch(() => {}); }
+  for (const [k, job] of rifeJobs) if (!rifeNeeded(k)) { rifeJobs.delete(k); inv('rife_cancel', { job }).catch(() => {}); }
+}
+TA.event.listen('matteprog', e => { matteProg.set(e.payload.job, e.payload.p); const b = document.querySelector(`[data-mtbar="${CSS.escape(e.payload.job)}"]`); if (b) { b.style.setProperty('--p', e.payload.p); b.querySelector('em').textContent = tr('mtPrep').replace('{p}', Math.round(e.payload.p * 100)); } });
 function matteEl(it, project = P) {
   const m = media(it, project), path = matteFor(it, m);
   const key = (project === P || project === playbackProject ? chainKey(it) : mtKey(it, m)) + '|mt';
@@ -1413,7 +1469,7 @@ const pxLabel = s => s.ready ? tr('pxReady') : tr('pxPrep').replace('{p}', Math.
 const pxBar = (it, cls) => { const s = pxStatus(it); return s ? `<div class="pxb ${cls}${s.ready ? ' done' : ''}" data-pxbar="${esc(it.id)}" style="--p:${num(s.p, 0)}"><i></i><em>${pxLabel(s)}</em></div>` : ''; };
 function pxPaint(id) {
   const s = pxStatus(item(id));
-  for (const el of document.querySelectorAll(`[data-pxbar="${id}"]`)) {
+  for (const el of document.querySelectorAll(`[data-pxbar="${CSS.escape(id)}"]`)) {
     if (!s) { el.hidden = true; continue; }
     el.hidden = false; el.classList.toggle('done', s.ready); el.style.setProperty('--p', s.p);
     el.querySelector('em').textContent = pxLabel(s);
@@ -1805,9 +1861,17 @@ function dnEl(it) {
   return el;
 }
 function gcEls() {
+  // '|mt' / '|dn' elements also go when the clip is still there but the option is off
+  const live = new Set(), need = new Set();
+  for (const it of S.expandMulticam(P).items) {
+    const k = chainKey(it); live.add(k);
+    if (it.rmbg) need.add(k + '|mt');
+    if (dnLive(it)) need.add(k + '|dn');
+  }
   for (const [id, el] of els) {
     const it = item(id.split('|')[0]);
-    if (it && (!id.endsWith('|prepared') || preparedVisual(it, media(it)))) continue;
+    const unused = /\|(mt|dn)$/.test(id) ? live.has(id.slice(0, -3)) && !need.has(id) : it && id.endsWith('|prepared') && !preparedVisual(it, media(it));
+    if (it && !unused) continue;
     releaseElementAudio(el);
     el.pause(); el.removeAttribute('src'); el.load(); el.remove(); els.delete(id);
   }
@@ -2761,19 +2825,24 @@ pinOutput.addEventListener('webglcontextrestored', () => { pinGl=null; pinProgra
 function drawPinGuide(ctx,pin,project){const tr=ctx.getTransform(),k=Math.sqrt(Math.abs(tr.a*tr.d-tr.b*tr.c))||1,pts=pin.p.map(([x,y])=>{const q=tr.transformPoint(new DOMPoint(x*project.w,y*project.h));return [q.x,q.y];});ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.strokeStyle=CHROME_ACCENT;ctx.lineWidth=2/k;ctx.beginPath();pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.stroke();pts.forEach(([x,y])=>{ctx.beginPath();ctx.arc(x,y,7/k,0,Math.PI*2);ctx.fillStyle=CHROME_ACCENT;ctx.fill();ctx.lineWidth=2/k;ctx.strokeStyle='#fff';ctx.stroke();});ctx.restore();}
 let pinGl, pinProgram, pinTexture;
 function pinWarp(ctx, source, w, h, points, alpha=1) {
+  const plain=()=>{ctx.save();ctx.globalAlpha*=alpha;ctx.drawImage(source,0,0,w,h);ctx.restore();};
   if (pinGl?.isContextLost()) { pinGl=null; pinProgram=null; pinTexture=null; }
   if (!pinGl) {
     pinOutput.width=w; pinOutput.height=h; pinGl=pinOutput.getContext('webgl',{alpha:true,premultipliedAlpha:true});
+    if (!pinGl) { plain(); return; }
+    try {
     const sh=(type,src)=>{const s=pinGl.createShader(type);pinGl.shaderSource(s,src);pinGl.compileShader(s);if(!pinGl.getShaderParameter(s,pinGl.COMPILE_STATUS))throw Error(pinGl.getShaderInfoLog(s));return s;};
     pinProgram=pinGl.createProgram(); pinGl.attachShader(pinProgram,sh(pinGl.VERTEX_SHADER,'attribute vec2 p; void main(){gl_Position=vec4(p,0.,1.);}'));
     pinGl.attachShader(pinProgram,sh(pinGl.FRAGMENT_SHADER,'precision highp float;uniform sampler2D tex;uniform mat3 invH;uniform vec2 size;void main(){vec2 p=gl_FragCoord.xy/size; vec3 q=invH*vec3(p.x,1.-p.y,1.); vec2 uv=q.xy/q.z; if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))){gl_FragColor=vec4(0.);return;} gl_FragColor=texture2D(tex,uv);}'));
     pinGl.linkProgram(pinProgram); if(!pinGl.getProgramParameter(pinProgram,pinGl.LINK_STATUS))throw Error(pinGl.getProgramInfoLog(pinProgram)); pinGl.useProgram(pinProgram);
     const b=pinGl.createBuffer();pinGl.bindBuffer(pinGl.ARRAY_BUFFER,b);pinGl.bufferData(pinGl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),pinGl.STATIC_DRAW);const a=pinGl.getAttribLocation(pinProgram,'p');pinGl.enableVertexAttribArray(a);pinGl.vertexAttribPointer(a,2,pinGl.FLOAT,false,0,0);
     pinTexture=pinGl.createTexture();pinGl.bindTexture(pinGl.TEXTURE_2D,pinTexture);pinGl.texParameteri(pinGl.TEXTURE_2D,pinGl.TEXTURE_MIN_FILTER,pinGl.LINEAR);pinGl.texParameteri(pinGl.TEXTURE_2D,pinGl.TEXTURE_MAG_FILTER,pinGl.LINEAR);pinGl.texParameteri(pinGl.TEXTURE_2D,pinGl.TEXTURE_WRAP_S,pinGl.CLAMP_TO_EDGE);pinGl.texParameteri(pinGl.TEXTURE_2D,pinGl.TEXTURE_WRAP_T,pinGl.CLAMP_TO_EDGE);
+    } catch(e) { pinGl=null; pinProgram=null; pinTexture=null; plain(); return; }
   }
   if(!pinGl) return; if(pinOutput.width!==w||pinOutput.height!==h){pinOutput.width=w;pinOutput.height=h;}
   const H=S.homography(points.map(([x,y])=>[x/w,y/h])), [a,b,c,d,e,f,g,i,j]=H; // shader works in 0..1 frame coords // invert row-major 3x3
   const A=e*j-f*i,B=c*i-b*j,C=b*f-c*e,D=f*g-d*j,E=a*j-c*g,F=c*d-a*f,G=d*i-e*g,I=b*g-a*i,J=a*e-b*d,det=a*A+b*D+c*G;
+  if (!det || !Number.isFinite(det)) return;
   const inv=[A,B,C,D,E,F,G,I,J].map(v=>v/det);
   pinGl.viewport(0,0,w,h);pinGl.clearColor(0,0,0,0);pinGl.clear(pinGl.COLOR_BUFFER_BIT);pinGl.bindTexture(pinGl.TEXTURE_2D,pinTexture);pinGl.pixelStorei(pinGl.UNPACK_FLIP_Y_WEBGL,false);pinGl.pixelStorei(pinGl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);pinGl.texImage2D(pinGl.TEXTURE_2D,0,pinGl.RGBA,pinGl.RGBA,pinGl.UNSIGNED_BYTE,source);
   pinGl.uniformMatrix3fv(pinGl.getUniformLocation(pinProgram,'invH'),false,new Float32Array([inv[0],inv[3],inv[6],inv[1],inv[4],inv[7],inv[2],inv[5],inv[8]]));pinGl.uniform2f(pinGl.getUniformLocation(pinProgram,'size'),w,h);pinGl.drawArrays(pinGl.TRIANGLE_STRIP,0,4);
@@ -2806,6 +2875,7 @@ function mkGlx() {
     if (gl && !gl.isContextLost()) return gl;
     c = document.createElement('canvas'); progs.clear(); tex = [];
     gl = c.getContext('webgl', { premultipliedAlpha: true, preserveDrawingBuffer: true });
+    if (!gl) return null;
     buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     for (let i = 0; i < 2; i++) {
@@ -2836,7 +2906,7 @@ function mkGlx() {
     return pr;
   };
   const frame = (id, A, B, q, dir = 0, ease = 'lin') => {
-    init();
+    if (!init()) return q < 0.5 ? A : B; // no WebGL: plain cut, callers need not handle a throw
     const pr = prog(id), w = A.width, h = A.height;
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     gl.viewport(0, 0, w, h); gl.useProgram(pr.q);
@@ -2847,7 +2917,7 @@ function mkGlx() {
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     return c;
   };
-  return { frame, check: id => { init(); prog(id); } };
+  return { frame, check: id => { if (init()) prog(id); } };
 }
 const GLX = { main: mkGlx(), thumb: mkGlx(), A: document.createElement('canvas'), B: document.createElement('canvas') };
 // Shader transitions coming up in the next 2 s get compiled (and the outgoing clip's last frame
@@ -4009,7 +4079,7 @@ function volDrag(e, it) {
     if (!changed) { snapshot(); changed = true; }
     const v = Math.round(clamp(v0 + (y0 - ev.clientY) / 100, 0, 2) * 100) / 100; // 1% a pixel: the lane is too short to map its height
     if (it.kf?.volume?.length) kfSet(it, 'volume', lt, v); else it.volume = v;
-    const live = $(`.clip[data-id="${it.id}"]`), h = live && live.querySelector('.wf');
+    const live = $(`.clip[data-id="${CSS.escape(it.id)}"]`), h = live && live.querySelector('.wf');
     if (h) { const tmp = document.createElement('div'); tmp.innerHTML = waveHtml(it); h.replaceWith(tmp.firstChild); live.querySelector('.vl').replaceWith(tmp.firstChild); }
     toast(tr('volume') + ' ' + Math.round(v * 100) + '%');
     dirty = true; needsDraw = true;
@@ -4463,7 +4533,7 @@ $('#rows').addEventListener('pointerdown', e => {
       }
       dropLane(it, ev.clientY, lane);
       if (magnet) settle(it, lane);
-      const el = $(`.clip[data-id="${it.id}"]`);
+      const el = $(`.clip[data-id="${CSS.escape(it.id)}"]`);
       if (lane.insert != null) { if (el) el.style.transform = `translateY(${ev.clientY - y0}px)`; }
       else if (el) el.style.transform = '';
       if (it.track === tk) { if (el) { el.style.left = it.start * pps + 'px'; el.classList.add('dragging'); needsDraw = true; if (lane.insert == null) markDropTarget(it.track); return; } }
@@ -4481,18 +4551,18 @@ $('#rows').addEventListener('pointerdown', e => {
       const max = S.hasCurve(o) ? o.start + o.dur : m ? o.start + (m.dur - num(o.in, 0)) / sp : Infinity;
       it.dur = clamp(snap1(o.start + o.dur + d, pts), o.start + 1 / P.fps, max) - o.start;
       if (S.hasCurve(o)) it.curve = S.subCurve(o, 0, it.dur);
-      const el = !S.hasCurve(o) && $(`.clip[data-id="${it.id}"]`);
+      const el = !S.hasCurve(o) && $(`.clip[data-id="${CSS.escape(it.id)}"]`);
       if (el) { el.style.width = Math.max(4, it.dur * pps) + 'px'; needsDraw = true; return; }
     }
       renderTimeline();
-      const rendered = $(`#rows .clip[data-id="${it.id}"]`);
+      const rendered = $(`#rows .clip[data-id="${CSS.escape(it.id)}"]`);
       if (lane.insert != null && rendered) rendered.style.transform = `translateY(${ev.clientY - y0}px)`;
-    $(`.clip[data-id="${it.id}"]`)?.classList.add('dragging');
+    $(`.clip[data-id="${CSS.escape(it.id)}"]`)?.classList.add('dragging');
     markDropTarget(it.track);
     needsDraw = true;
   };
   const lane = { from: it.track, origin: openGrp ? Math.min(...timelineItems().filter(i => i.track === it.track).map(i => i.start)) : 0 };
-  const cleanDragMarks = () => { const el = $(`#rows .clip[data-id="${it.id}"]`); el?.classList.remove('dragging'); if (el) el.style.transform = ''; $('#rows').querySelectorAll('.drop-target').forEach(row => row.classList.remove('drop-target')); clearLaneInsert(); };
+  const cleanDragMarks = () => { const el = $(`#rows .clip[data-id="${CSS.escape(it.id)}"]`); el?.classList.remove('dragging'); if (el) el.style.transform = ''; $('#rows').querySelectorAll('.drop-target').forEach(row => row.classList.remove('drop-target')); clearLaneInsert(); };
   const onUp = () => {
     window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onCancel);
     if (lane.insert != null && it.track !== 'c1') {
@@ -4563,7 +4633,7 @@ function settle(it, lane, clearGroup) {
       if (q === it) lane.gap = start;
       else if (q.start !== start) {
         q.start = start;
-        const el = $(`.clip[data-id="${q.id}"]`);
+        const el = $(`.clip[data-id="${CSS.escape(q.id)}"]`);
         if (el) el.style.left = start * pps + 'px';
       }
       at = start + q.dur;
@@ -4613,7 +4683,7 @@ function compoundMove(e, lead) {
     }
     for (const [i, at] of saved) i.start = at + d;
     for (const block of blocks) {
-      const el = $(`.clip[data-id="${block.id}"]`);
+      const el = $(`.clip[data-id="${CSS.escape(block.id)}"]`);
       if (el) el.style.left = ((saved.get(block) ?? block.start) + d) * pps + 'px';
     }
     needsDraw = true;
@@ -4659,7 +4729,7 @@ function groupMove(e, lead) {
     let moved = false;
     for (const i of group) { const id = TS[row0.get(i.id) + dr].id; if (i.track !== id) { i.track = id; moved = true; } }
     if (moved) renderTimeline();
-    else for (const i of group) { const el = $(`.clip[data-id="${i.id}"]`); if (el) el.style.left = i.start * pps + 'px'; }
+    else for (const i of group) { const el = $(`.clip[data-id="${CSS.escape(i.id)}"]`); if (el) el.style.left = i.start * pps + 'px'; }
     scheduleFilmstrips();
     needsDraw = true;
   };
@@ -5177,6 +5247,7 @@ function syncCaptions(force = false, opening = false) {
   captionItemStamps = S.captionStamp(P.items.filter(i => isText(i)));
 }
 function refresh() {
+  cancelStaleJobs();
   syncCaptions();
   if (performance.now() - cachePruneAt > 5000) {
     cachePruneAt = performance.now();
@@ -5487,7 +5558,7 @@ function inspector() {
       aria-controls="textPresetGrid" aria-expanded="${pOpen}" aria-label="${tr('presets')}" title="${tr(pOpen ? 'showLess' : 'showMore')}">${icon('chevron-down')}</button></div>
       <div class="text-style-filters" role="group" aria-label="${tr('textFamilyLabel')}" ${pOpen ? '' : 'hidden'}>${textStyleChips(inspectorStyleFamily)}</div>
       <div id="textPresetGrid" class="tpresets"></div><button type="button" class="save-text-style">${tr('saveAsStyle')}</button><div class="save-style-form" hidden><input aria-label="${tr('styleName')}" value="${tr('styleDefaultName', { n: userTextStyles.length + 1 })}"><button type="button" data-save-style>${tr('save')}</button><button type="button" data-cancel-style>${tr('cancel')}</button></div></div>`);
-    h.push(grp('font', `<div class="f"><button class="fontbtn" id="fontBtn" style="font-family:'${esc(st.font)}',Cairo">${esc(st.font)}${icon('chevron-down')}</button></div>` +
+    h.push(grp('font', `<div class="f"><button class="fontbtn" id="fontBtn" style="font-family:'${esc(cssFont(st.font))}',Cairo">${esc(st.font)}${icon('chevron-down')}</button></div>` +
       `<div class="row2">${fld.range('style.size', 'size', 20, 260, 1, it)}${fld.select('style.weight', 'weight', [200, 400, 600, 700, 800, 900].map(w => [w, tr('w' + w)]), it)}</div>` +
       `<div class="tbar"><span>${tr('pattern')}</span><div class="tg">` +
         `<button data-tog="bold" class="${st.weight >= 700 ? 'on' : ''}" title="${tr('bold')}"><b>B</b></button>` +
@@ -6080,6 +6151,8 @@ $('#inspBody').addEventListener('change', e => { // out-of-range numbers snap ba
   const nk = e.target.dataset.num, r = nk && document.querySelector(`#inspBody input[type=range][data-k="${nk}"]`);
   if (r) e.target.value = dispVal(nk, +r.value);
 });
+let inspTlRaf = 0;
+const renderTimelineSoon = () => { if (!inspTlRaf) inspTlRaf = requestAnimationFrame(() => { inspTlRaf = 0; renderTimeline(); }); };
 $('#inspBody').addEventListener('input', e => {
   const k = e.target.dataset.k, it = sel && item(sel);
   if (!k || !it) return;
@@ -6137,7 +6210,7 @@ $('#inspBody').addEventListener('input', e => {
   if (/^(start|dur|speed|spdLog)$/.test(k)) { pack(); }
   if (k === 'spdLog' || k === 'speed') { const sh = $('#inspBody [data-show="spdLog"]'); if (sh) sh.textContent = '×' + it.speed; }
   if (/^(inDur|outDur)$/.test(k)) startAnimPreview(it);
-  renderTimeline();
+  renderTimelineSoon();
   needsDraw = true;
 });
 $('#inspBody').addEventListener('input', e => {
@@ -6318,6 +6391,7 @@ document.addEventListener('contextmenu', e => {
 });
 $('#inspBody').addEventListener('change', e => {
   editing = false;
+  cancelStaleJobs();
   if (e.target.dataset.voice) return;
   if (e.target.tagName === 'SELECT' || e.target.type === 'checkbox' || e.target.type === 'number') {
     const key = e.target.dataset.k;
@@ -7293,7 +7367,10 @@ function askText(title, value) {
   });
 }
 // Right-click menu. items: [labelKeyOrText, run, 'danger'?] | ['-'] | falsy (skipped)
+let ctxAt = 0; // timeStamp of the event that opened the menu: its own pointerdown must not close it
+window.addEventListener('pointerdown', e => { const m = $('#ctx'); if (m && !m.hidden && e.timeStamp !== ctxAt && !m.contains(e.target)) m.hidden = true; });
 function ctxMenu(e, items) {
+  ctxAt = e.timeStamp;
   const m = $('#ctx');
   m.innerHTML = items.filter(Boolean).map((x, i) => x[0] === '-' ? '<hr>' : `<button data-i="${i}" class="${x[2] || ''}">${esc(tr(x[0]))}</button>`).join('');
   const list = items.filter(Boolean);
@@ -7302,7 +7379,6 @@ function ctxMenu(e, items) {
   m.style.left = Math.min(e.clientX, innerWidth - r.width - 6) + 'px';
   m.style.top = Math.min(e.clientY, innerHeight - r.height - 6) + 'px';
   m.onclick = ev => { const b = ev.target.closest('button'); if (!b) return; m.hidden = true; list[+b.dataset.i][1](); };
-  setTimeout(() => window.addEventListener('pointerdown', ev => { if (!m.contains(ev.target)) m.hidden = true; }, { once: true }));
 }
 function matchFrame(it) {
   if (playing) setPlaying(false);
@@ -10444,6 +10520,7 @@ async function restoreRecovery() {
     const r = await inv('open_project', { path: await inv('recovery_path') });
     if (generation !== openGeneration) return false;
     P = Object.assign(newProject(), r.project);
+    offline = new Set([...(r.missingIds || []), ...repairProject(P)]);
   } catch { clearRecovery(); return false; }
   projectPath = null; openGrp = null; setSelection([]); t = 0; dirty = true;
   lastAuto = JSON.stringify(P);
@@ -10467,12 +10544,13 @@ async function openPath(f, asked) {
   if (generation !== openGeneration) return;
   setPlaying(false);
   P = Object.assign(newProject(), r.project);
+  const repaired = repairProject(P);
   projectPath = f;
   recent.add(f);
   openGrp = null; setSelection([]); t = 0; dirty = false;
   clearRecovery();
   undoStack.length = redoStack.length = 0;
-  offline = new Set(r.missingIds);
+  offline = new Set([...(r.missingIds || []), ...repaired]);
   captionClipStamp = '';
   captionItemStamps = new Map();
   captionOpenGuard = false;
@@ -10485,9 +10563,12 @@ async function openPath(f, asked) {
 
 // ---------- offline media + relink ----------
 async function scanOffline() {
-  const ids = Object.keys(P.media).filter(id => P.media[id].path);
+  const proj = P, gen = openGeneration;
+  const ids = Object.keys(P.media).filter(id => P.media[id]?.path);
+  const noSrc = Object.keys(P.media).filter(id => { const m = P.media[id]; return m && !m.path && !m.adj && !m.fill && !m.angles; });
   const gone = new Set((await inv('collect_sizes', { paths: ids.map(id => P.media[id].path) }).catch(() => ({ missing: [] }))).missing);
-  offline = new Set(ids.filter(id => gone.has(P.media[id].path)));
+  if (gen !== openGeneration || P !== proj) return;
+  offline = new Set([...ids.filter(id => gone.has(P.media[id].path)), ...noSrc]);
   syncStabJobs();
   paintStabStatus();
   needsDraw = true;
@@ -12187,13 +12268,17 @@ async function mcpCall(method, p) {
   if (!transcribing && !captionTranslationJob) hideModal();
   if (name === 'preview') return { content: [{ type: 'image', data: await mcpPic(+a.time || 0), mimeType: 'image/jpeg' }, { type: 'text', text: `frame at ${fmt(t)}` }] };
   if (!MCP[name]) throw new Error('unknown tool ' + name);
-  const n = undoStack.length;
+  const n = undoStack.length, prevUndo = [...undoStack], prevRedo = [...redoStack], wasDirty = dirty, before = JSON.stringify(P);
   if (!MCP_NO_SNAPSHOT.has(name)) snapshot();
   try {
     const r = await MCP[name](a);
     return { content: [{ type: 'text', text: JSON.stringify(r) }] };
   } finally {
-    if (!MCP_NO_SNAPSHOT.has(name)) { undoStack.length = Math.min(undoStack.length, n + 1); dirty = true; } // one undo step per call
+    if (!MCP_NO_SNAPSHOT.has(name)) {
+      undoStack.length = Math.min(undoStack.length, n + 1); // one undo step per call
+      if (JSON.stringify(P) === before) { undoStack.splice(0, undoStack.length, ...prevUndo); redoStack.splice(0, redoStack.length, ...prevRedo); dirty = wasDirty; }
+      else dirty = true;
+    }
     refresh(); needsDraw = true;
   }
 }
