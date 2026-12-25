@@ -1,6 +1,6 @@
 [package]
 name = "maqto"
-version = "1.0.56"
+version = "1.0.57"
 description = "Maqto video editor"
 license = "GPL-3.0-only"
 edition = "2021"
