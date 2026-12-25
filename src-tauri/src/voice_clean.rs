@@ -110,6 +110,8 @@ pub fn voice_clean_cancel(job: String) {
     }
 }
 
+pub fn cleanup() { if let Ok(jobs) = JOBS.lock() { for cancelled in jobs.values() { cancelled.store(true, Ordering::Relaxed); } } }
+
 #[tauri::command]
 pub async fn voice_clean_download(app: AppHandle) -> R<()> {
     #[cfg(feature = "mas")]

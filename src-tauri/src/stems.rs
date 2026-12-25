@@ -117,6 +117,8 @@ fn reflect(i: isize, n: usize) -> usize {
     (if i < n as isize { i } else { p - i }) as usize
 }
 
+pub fn cleanup() { STOP.store(true, Ordering::Relaxed); }
+
 fn check_cancelled() -> R<()> {
     if STOP.load(Ordering::Relaxed) {
         return Err("cancelled".into());

@@ -1,6 +1,6 @@
 // Collect project: copy a .maqto and every file it needs into one folder (optionally zipped), streaming.
 // Relink: find files by name under a folder. The JS side plans the names (shared.js collectPlan).
-use super::{command, err, R};
+use super::{command, err, write_atomic, R};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -123,7 +123,7 @@ pub async fn collect_run(app: AppHandle, job: String, dest: String, name: String
             let bytes = copy_plan(&root, &files, &CANCEL, |done, total| {
                 if done == total || done - last >= (4 << 20) { last = done; let _ = app.emit("collectprog", json!({ "job": job, "done": done, "total": total })); }
             })?;
-            std::fs::write(root.join(format!("{}.maqto", clean_name(&name))), &project_json).map_err(err)?;
+            write_atomic(&root.join(format!("{}.maqto", clean_name(&name))), project_json.as_bytes()).map_err(err)?;
             Ok(bytes)
         })();
         let bytes = match copied {

@@ -215,6 +215,8 @@ pub fn upscale_cancel(job: String) {
     }
 }
 
+pub fn cleanup() { if let Ok(active) = ACTIVE_JOB.lock() { if let Some((_, stop)) = active.as_ref() { stop.store(true, Relaxed); } } }
+
 fn run(job: &Job, cmd: &mut Command, mut on_line: impl FnMut(&str)) -> R<()> {
     job.check()?;
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(err)?;

@@ -594,6 +594,8 @@ pub fn sam2_cancel(job: String) {
     }
 }
 
+pub fn cleanup() { if let Ok(jobs) = JOBS.lock() { for cancel in jobs.values() { cancel.store(true, Ordering::Relaxed); } } }
+
 #[derive(Deserialize, Hash)]
 pub struct Edges {
     #[serde(default)]

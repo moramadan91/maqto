@@ -370,6 +370,8 @@ pub fn migan_cancel(job: String) {
     if let Some(cancel) = JOBS.lock().unwrap().get(&job) { cancel.store(true, Ordering::Relaxed); }
 }
 
+pub fn cleanup() { if let Ok(jobs) = JOBS.lock() { for cancel in jobs.values() { cancel.store(true, Ordering::Relaxed); } } }
+
 #[cfg(test)]
 mod tests {
     use super::*;

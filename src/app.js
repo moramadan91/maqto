@@ -10369,16 +10369,18 @@ let lastAuto = '', recPath = null, autoBusy = false, saveChain = Promise.resolve
 const clearRecovery = () => lsSet('kadr.recovery', 0);
 async function autosave() {
   if (!MEDIA_BASE || autoBusy || cancelProTrim) return;
+  const gen = openGeneration;
   const js = JSON.stringify(P);
   if (js === lastAuto) return;
   if (!projectPath && !P.items.length && !Object.keys(P.media).length) return;
   autoBusy = true;
   try {
     if (projectPath) {
-      saveChain = saveChain.catch(() => {}).then(() => inv('save_project', { path: projectPath, json: js }));
+      const path = projectPath;
+      saveChain = saveChain.catch(() => {}).then(() => inv('save_project', { path, json: js }));
       await saveChain;
-      recent.snap(projectPath);
-      if (JSON.stringify(P) === js) { dirty = false; $('#pname').textContent = $('#pname').textContent.replace(/ •$/, ''); }
+      recent.snap(path);
+      if (gen === openGeneration && projectPath === path && JSON.stringify(P) === js) { dirty = false; $('#pname').textContent = $('#pname').textContent.replace(/ •$/, ''); }
     } else {
       recPath = recPath || await inv('recovery_path');
       saveChain = saveChain.catch(() => {}).then(() => inv('save_project', { path: recPath, json: js }));
@@ -10386,7 +10388,7 @@ async function autosave() {
       recent.snap('recovery');
       lsSet('kadr.recovery', 1);
     }
-    if (JSON.stringify(P) === js) lastAuto = js;
+    if (gen === openGeneration && JSON.stringify(P) === js) lastAuto = js;
   } catch (e) { /* try again on the next tick */ } finally { autoBusy = false; }
 }
 setInterval(autosave, 2000);
@@ -10437,8 +10439,10 @@ async function writeLuts(Q, work) {
 }
 async function restoreRecovery() {
   if (!lsGet('kadr.recovery', 0)) return false;
+  const generation = ++openGeneration;
   try {
     const r = await inv('open_project', { path: await inv('recovery_path') });
+    if (generation !== openGeneration) return false;
     P = Object.assign(newProject(), r.project);
   } catch { clearRecovery(); return false; }
   projectPath = null; openGrp = null; setSelection([]); t = 0; dirty = true;

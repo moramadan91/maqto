@@ -144,6 +144,8 @@ pub fn piper_cancel(job: String) {
     }
 }
 
+pub fn cleanup() { if let Ok(active) = ACTIVE.lock() { if let Some((_, flag)) = active.as_ref() { flag.store(true, Ordering::Relaxed); } } }
+
 #[tauri::command]
 pub fn piper_ready(app: AppHandle, voice: String) -> R<Option<bool>> {
     voice_url(&voice)?;

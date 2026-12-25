@@ -326,6 +326,11 @@ pub fn translation_cancel(job: String) {
     }
 }
 
+pub fn cleanup() {
+    CANCELLED.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(active) = ACTIVE.lock() { if let Some((_, options)) = active.as_ref() { let _ = options.terminate(); } }
+}
+
 #[tauri::command]
 pub async fn translation_run(app: AppHandle, job: String, direction: Direction, lines: Vec<String>) -> R<Vec<String>> {
     if lines.is_empty() { return Ok(Vec::new()); }

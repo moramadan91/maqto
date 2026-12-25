@@ -119,7 +119,14 @@ struct Active { child: Option<Child>, files: Vec<RecFile> }
 pub struct Recorder(Mutex<Option<Active>>);
 
 impl Recorder {
-    pub fn cleanup(&self) { if let Ok(mut slot)=self.0.lock(){ if let Some(a)=slot.as_mut(){if let Some(c)=a.child.as_mut(){let _=c.kill();}} } }
+    pub fn cleanup(&self) {
+        let Some(a) = self.0.lock().ok().and_then(|mut slot| slot.take()) else { return };
+        let Some(mut c) = a.child else { return };
+        if let Some(mut i) = c.stdin.take() { let _ = i.write_all(b"q\n"); }
+        let end = Instant::now() + Duration::from_secs(3);
+        while c.try_wait().ok().flatten().is_none() && Instant::now() < end { std::thread::sleep(Duration::from_millis(50)); }
+        if c.try_wait().ok().flatten().is_none() { let _ = c.kill(); }
+    }
     /// Asks ffmpeg to finish its files, and kills it only if it does not exit in time.
     pub fn finish(&self) -> R<Vec<RecFile>> {
         let Some(mut a) = self.0.lock().unwrap().take() else { return Ok(vec![]) };
@@ -175,8 +182,8 @@ pub async fn record_devices() -> R<Devices> {
 pub async fn record_start(app: AppHandle, state: State<'_, Recorder>, opts: Opts, dir: Option<String>) -> R<()> {
     let dir = match dir { Some(d) => std::path::PathBuf::from(d), None => app.path().app_data_dir().map_err(err)?.join("Recordings") };
     std::fs::create_dir_all(&dir).map_err(err)?;
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let stem = format!("recording-{secs}");
+    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let stem = format!("recording-{millis}");
     #[cfg(target_os = "macos")]
     if opts.screen.is_some() && !unsafe { CGPreflightScreenCaptureAccess() } {
         unsafe { CGRequestScreenCaptureAccess(); }

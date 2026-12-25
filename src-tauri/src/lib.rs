@@ -744,10 +744,19 @@ async fn probe(srv: State<'_, Arc<MediaServer>>, paths: Vec<String>) -> Result<V
     }).await.unwrap_or(json!({ "ok": [], "bad": [] })))
 }
 
+fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let tmp = path.with_file_name(format!("{name}.{}.tmp", std::process::id()));
+    let r = (|| { let mut f = std::fs::File::create(&tmp)?; f.write_all(data)?; f.sync_all()?; std::fs::rename(&tmp, path) })();
+    // App Store sandbox grants only the picked file, not its folder: fall back to an in-place write
+    if r.is_err() { let _ = std::fs::remove_file(&tmp); return std::fs::write(path, data); }
+    r
+}
+
 #[tauri::command]
 fn save_project(path: String, json: String) -> R<()> {
     if !(path.ends_with(".maqto") || path.ends_with(".kadr")) { return Err("project files end with .maqto".into()); }
-    std::fs::write(path, json).map_err(err)
+    write_atomic(Path::new(&path), json.as_bytes()).map_err(err)
 }
 
 #[tauri::command]
@@ -1827,6 +1836,10 @@ fn cleanup(st: &AppState, recorder: &record::Recorder) {
     if let Ok(mut jobs) = PX_JOBS.lock() { for (_, slot) in jobs.drain() { if let Ok(mut slot) = slot.lock() { if let Some(mut c) = slot.take() { let _ = c.kill(); } } } }
     if let Ok(mut active) = st.media_proxy.lock() { if let Some(job) = active.as_mut() { job.cancelled = true; if let Some(child) = job.child.as_mut() { let _ = child.kill(); } } }
     mblur::cleanup(); stabilize::cleanup(); scenes::cleanup(); assistant::cleanup();
+    depth::cleanup(); upscale::cleanup(); migan::cleanup(); sam2::cleanup(); translation::cleanup();
+    piper::cleanup(); voice_clean::cleanup(); stems::cleanup();
+    // those workers poll their stop flag every 40-150 ms and kill their own ffmpeg/tool; give them that time before exit
+    std::thread::sleep(std::time::Duration::from_millis(300));
     recorder.cleanup();
     if let Ok(mut dirs) = st.dirs.lock() { for (_, d) in dirs.drain() { let _ = std::fs::remove_dir_all(d); } }
 }
@@ -2479,5 +2492,25 @@ mod migrate_tests {
         assert_eq!(std::fs::read_to_string(new.join("a.txt")).unwrap(), "old");
         assert_eq!(std::fs::read_to_string(new.join("b.txt")).unwrap(), "b");
         let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn write_atomic_replaces_and_leaves_no_temp() {
+        let dir = std::env::temp_dir().join(format!("maqto-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir); std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("p.maqto");
+        std::fs::write(&f, "old project, longer than the new one").unwrap();
+        super::write_atomic(&f, b"new").unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "new");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "temp file left behind");
+        // a folder we cannot create files in (like the App Store sandbox) still saves in place
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let r = super::write_atomic(&f, b"sandboxed");
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            r.unwrap();
+            assert_eq!(std::fs::read_to_string(&f).unwrap(), "sandboxed");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

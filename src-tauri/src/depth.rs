@@ -110,6 +110,10 @@ pub fn depth_cancel(job: String) {
     }
 }
 
+pub fn cleanup() {
+    if let Ok(active) = ACTIVE.lock() { if let Some(job) = active.as_ref() { job.stop.store(true, Relaxed); let _ = job.options.terminate(); } }
+}
+
 struct ActiveJob;
 
 impl Drop for ActiveJob {
