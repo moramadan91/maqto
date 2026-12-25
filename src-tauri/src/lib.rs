@@ -665,8 +665,14 @@ fn run_job(state: &AppState, bin: &Path, args: &[String], on_line: impl Fn(&str)
     }
 }
 
+// iPhone captions: stops the speech model download and the whisper run.
+#[cfg(target_os = "ios")]
+static ASR_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[tauri::command]
 fn cancel(state: State<AppState>) {
+    #[cfg(target_os = "ios")]
+    ASR_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
     stems::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
     #[cfg(all(target_os = "macos", feature = "mas"))]
     state.whisper_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1583,6 +1589,8 @@ fn model_ready(app: AppHandle, model: String) -> R<bool> {
 
 #[tauri::command]
 async fn model_download(app: AppHandle, model: String) -> R<()> {
+    #[cfg(target_os = "ios")]
+    ASR_STOP.store(false, std::sync::atomic::Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let file = model_path(&app, &model)?;
         let max = model_max_bytes(&model);
@@ -1602,6 +1610,8 @@ async fn model_download(app: AppHandle, model: String) -> R<()> {
                 if n == 0 { break; }
                 got = got.checked_add(n as u64).ok_or("model too large")?;
                 if got > max { return Err(format!("model download exceeds {max} bytes")); }
+                #[cfg(target_os = "ios")]
+                if ASR_STOP.load(std::sync::atomic::Ordering::Relaxed) { return Err("cancelled".into()); }
                 w.write_all(&buf[..n]).map_err(err)?;
                 if total > 0.0 && got as f64 / total - last > 0.005 {
                     last = got as f64 / total;
@@ -2183,6 +2193,7 @@ mod bg_export_native {
                 let name = NSString::from_str("Maqto video export");
                 let id = ui.beginBackgroundTaskWithName_expirationHandler(Some(&name), Some(&expiration));
                 TASK_ID.store(id, Ordering::SeqCst);
+                ui.setIdleTimerDisabled(true); // a locked screen would suspend the export
             }
             // Authorization is requested lazily and does not hold up export startup.
             let center = UNUserNotificationCenter::currentNotificationCenter();
@@ -2207,6 +2218,7 @@ mod bg_export_native {
         app.run_on_main_thread(move || unsafe {
             let Some(mtm) = MainThreadMarker::new() else { return; };
             BG_ENDED.store(true, Ordering::SeqCst);
+            UIApplication::sharedApplication(mtm).setIdleTimerDisabled(false);
             if let Ok(mut slot) = BG_TASK.lock() {
                 if let Some(task) = slot.take() { complete_task(&task.0, ok); }
             }
@@ -2315,6 +2327,7 @@ fn ios_stt(path: &std::path::Path, lang: &str) -> Result<String, String> {
 async fn whisper_words(app: AppHandle, request: tauri::ipc::Request<'_>) -> R<String> {
     #[cfg(target_os = "ios")]
     {
+        ASR_STOP.store(false, std::sync::atomic::Ordering::Relaxed);
         let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("no audio".into()) };
         // Validate before collecting the f32 vec and loading the ~600 MB model:
         // 16 kHz mono f32, capped at 30 minutes.
@@ -2332,6 +2345,8 @@ async fn whisper_words(app: AppHandle, request: tauri::ipc::Request<'_>) -> R<St
 #[cfg(target_os = "ios")]
 fn whisper_run(app: &AppHandle, pcm: &[f32], lang: &str) -> R<String> {
     use whisper_rs::*;
+    // a plain function: set_abort_callback_safe casts its closure to the wrong type (whisper-rs 0.16)
+    unsafe extern "C" fn stopped(_: *mut std::ffi::c_void) -> bool { ASR_STOP.load(std::sync::atomic::Ordering::Relaxed) }
     // loaded per run, not kept: ~600 MB held while editing video gets the app killed
     let mut cp = WhisperContextParameters::default();
     cp.use_gpu(!cfg!(target_abi = "sim")); // the simulator's Metal can't hold the model; phones run it on the GPU
@@ -2350,7 +2365,11 @@ fn whisper_run(app: &AppHandle, pcm: &[f32], lang: &str) -> R<String> {
     p.set_n_threads(std::thread::available_parallelism().map(|n| n.get().clamp(2, 6)).unwrap_or(4) as i32);
     let a = app.clone();
     p.set_progress_callback_safe(move |q: i32| { let _ = a.emit("progress", json!({ "label": "asr", "p": q as f64 / 100.0 })); });
-    st.full(p, pcm).map_err(err)?;
+    unsafe { p.set_abort_callback(Some(stopped)); }
+    if ASR_STOP.load(std::sync::atomic::Ordering::Relaxed) { return Err("cancelled".into()); }
+    let done = st.full(p, pcm);
+    if ASR_STOP.load(std::sync::atomic::Ordering::Relaxed) { return Err("cancelled".into()); }
+    done.map_err(err)?;
     let mut segs = vec![];
     for i in 0..st.full_n_segments() {
         let Some(s) = st.get_segment(i) else { continue };
