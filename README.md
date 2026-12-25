@@ -29,7 +29,7 @@ Needs Rust (rustup) and, on Mac, Xcode command line tools. Auto-captions need `w
 Push to `main`: GitHub Actions builds the Mac DMG and Windows installer (see the run's artifacts).
 Push a tag `v*`: also creates a draft GitHub Release.
 
-The Mac app is ad-hoc signed, not notarized. First launch: right-click > Open, or System Settings > Privacy & Security > Open Anyway.
+The Mac app is signed with a Developer ID and notarized by Apple in CI. Local builds are ad-hoc signed.
 
 ## Layout
 

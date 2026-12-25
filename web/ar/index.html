@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ماكتو: كل فيلم بيبدأ بلخبطة</title>
+<meta name="description" content="ماكتو محرر فيديو مجاني للماك والويندوز والآيفون. قص، نضّف الصوت، لوّن، واكتب الكابشن بالعربي والإنجليزي.">
+<meta name="theme-color" content="#c0e8e3">
+<link rel="icon" type="image/svg+xml" href="/assets/maqto-icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Funnel+Display:wght@600&family=Funnel+Sans:wght@400;500&family=Readex+Pro:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/studio/studio.css">
+<script type="importmap">
+{ "imports": {
+  "three": "/studio/vendor/three.module.min.js",
+  "three/addons/": "/studio/vendor/"
+} }
+</script>
+<link rel="apple-touch-icon" href="/assets/icon.png">
+<link rel="canonical" href="https://maqtoapp.com/ar/">
+<link rel="alternate" hreflang="en" href="https://maqtoapp.com/">
+<link rel="alternate" hreflang="ar" href="https://maqtoapp.com/ar/">
+<link rel="alternate" hreflang="x-default" href="https://maqtoapp.com/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Maqto">
+<meta property="og:locale" content="ar_AR">
+<meta property="og:url" content="https://maqtoapp.com/ar/">
+<meta property="og:title" content="ماكتو: كل فيلم بيبدأ بلخبطة">
+<meta property="og:description" content="محرر فيديو مجاني للماك والويندوز والآيفون.">
+<meta property="og:image" content="https://maqtoapp.com/assets/og-studio.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script>try{localStorage.setItem('maqto.lang','ar')}catch(e){}</script>
+</head>
+<body>
+<section id="scroll">
+  <div class="stage">
+    <div id="gl" role="img" aria-label="نموذج بيت استوديو خشبي ملوّن لاستوديو تصوير. شريط كروت صور بيدخل واللقطات الوحشة بتتقطع، وبعدها الكليب بيتنضّف في الصوت، وبيتلوّن، وبيتكتب عليه كابشن بالعربي والإنجليزي، وبياخد كرت عنوان بعد ما نسأل Claude، وفي الآخر بيطير كرت كرت لشاشة السينما على السطح، وبعدها الفيلم بيشتغل."></div>
+    <svg class="clip-defs" aria-hidden="true" width="0" height="0">
+      <defs>
+        <symbol id="clip-scene" viewBox="0 0 400 300">
+          <rect x="10" y="10" width="380" height="250" style="fill:var(--sky)"/>
+          <rect x="10" y="155" width="380" height="105" style="fill:var(--sea)"/>
+          <g class="clip-sun"><circle cx="325" cy="58" r="27" style="fill:var(--sun)"/></g>
+          <path d="M10 185 Q40 178 70 185 T130 185 T190 185 T250 185 T310 185 T370 185 T400 185" stroke="rgba(255,255,255,.55)" stroke-width="3" fill="none"/>
+          <path d="M10 220 Q40 213 70 220 T130 220 T190 220 T250 220 T310 220 T370 220 T400 220" stroke="rgba(255,255,255,.45)" stroke-width="3" fill="none"/>
+          <g class="clip-boat">
+            <g style="fill:var(--boat-shadow)">
+              <path d="M97 149 L201 149 L181 175 L117 175 Z"/>
+              <path d="M149 149 L149 109 L181 149 Z"/>
+              <path d="M149 149 L149 115 L123 149 Z"/>
+            </g>
+            <g fill="#ffffff">
+              <path d="M88 142 L192 142 L172 168 L108 168 Z"/>
+              <path d="M140 142 L140 102 L172 142 Z"/>
+              <path d="M140 142 L140 108 L114 142 Z"/>
+            </g>
+          </g>
+          <g fill="#14302d">
+            <rect x="38" y="274" width="20" height="10" rx="3"/><rect x="98" y="274" width="20" height="10" rx="3"/><rect x="158" y="274" width="20" height="10" rx="3"/><rect x="218" y="274" width="20" height="10" rx="3"/><rect x="278" y="274" width="20" height="10" rx="3"/><rect x="338" y="274" width="20" height="10" rx="3"/>
+          </g>
+        </symbol>
+      </defs>
+    </svg>
+    <div class="clips" id="clips" aria-hidden="true">
+      <div class="clip-card"><svg viewBox="0 0 400 300" aria-hidden="true"><use href="#clip-scene"/></svg></div>
+      <div class="clip-card"><svg viewBox="0 0 400 300" aria-hidden="true"><use href="#clip-scene"/></svg></div>
+      <div class="clip-card dark"><svg viewBox="0 0 400 300" aria-hidden="true"><use href="#clip-scene"/></svg></div>
+      <div class="clip-card"><svg viewBox="0 0 400 300" aria-hidden="true"><use href="#clip-scene"/></svg></div>
+      <div class="clip-card"><svg viewBox="0 0 400 300" aria-hidden="true"><use href="#clip-scene"/></svg></div>
+      <div class="clip-card"><svg viewBox="0 0 400 300" aria-hidden="true"><use href="#clip-scene"/></svg></div>
+      <div class="clip-playhead"></div>
+    </div>
+    <button type="button" class="clip-toggle" id="clip-toggle" aria-label="وقّف الحركة">
+      <svg class="ic-pause" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2.5" width="3.4" height="11" rx="1"/><rect x="9.6" y="2.5" width="3.4" height="11" rx="1"/></svg>
+      <svg class="ic-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5 L13 8 L4 13.5 Z"/></svg>
+    </button>
+    <img id="preview" src="/studio/preview.webp" loading="lazy" alt="نموذج الاستوديو" hidden>
+    <header><img src="/studio/maqto-logo.svg" alt="Maqto" id="logo"><a class="lang-link" href="/" lang="en">English</a></header>
+
+    <div class="copy hero" data-range="0,0.19">
+      <h1>كل فيلم بيبدأ<br>بلخبطة</h1>
+      <p>ماكتو محرر فيديو مجاني. تعالى ورا كليب واحد جوه الاستوديو.</p>
+    </div>
+    <div class="copy cut" data-range="0.32,0.62">
+      <h2>قص اللي<br>مالوش لازمة</h2>
+      <p>علّم على اللقطات الوحشة، وهي تقع لوحدها</p>
+    </div>
+    <div class="copy keep" data-range="0.64,0.92">
+      <h2>وسيب<br>الحلو</h2>
+      <p>اللقطات الكويسة بتقفل على بعضها وتبقى كليب واحد نضيف</p>
+    </div>
+    <div class="copy right" data-range="1.16,1.80">
+      <h2>شيل<br>الدوشة</h2>
+      <p>ماكتو بينضّف الكلام ويخليه أعلى من المزيكا</p>
+    </div>
+    <div class="copy right" data-range="2.14,2.74">
+      <h2>ظبّط<br>الجو</h2>
+      <p>لون واحد ماشي على كل اللقطات</p>
+    </div>
+    <div class="copy titles" data-range="3.06,3.82">
+      <h2>اكتبها<br>على الشاشة</h2>
+      <p>كابشن كلمة بكلمة، بالعربي والإنجليزي</p>
+    </div>
+    <div class="copy" data-range="4.14,4.92">
+      <h2>أو اطلبها<br>من <bdi>Claude</bdi></h2>
+      <p>وصّله بماكتو وقوله عايز تغيّر إيه</p>
+    </div>
+    <div class="copy" data-range="5.10,5.56">
+      <h2>دوس تشغيل</h2>
+      <p>ست لقطات، حكاية واحدة</p>
+    </div>
+    <div class="copy end" data-range="5.74,6.01">
+      <h2>وبقى فيلم</h2>
+      <p>ماكتو مجاني. اعمل فيلمك.</p>
+      <a class="btn" href="#download">حمّل مجانًا</a>
+    </div>
+  </div>
+</section>
+<section class="section" id="download">
+  <div class="wrap">
+    <h2>خده معاك</h2>
+    <p class="lede">مجاني. من غير حساب ولا إعلانات ولا علامة مائية.</p>
+    <div class="board">
+      <div class="board-face dl-board">
+        <div class="dl-row" data-platform="mac">
+          <div class="dl-name"><svg class="dl-ic" viewBox="3.5 2.8 17 17" aria-hidden="true"><path d="M16.37 12.54c.02 2.18 1.91 2.91 1.93 2.92-.02.05-.3 1.03-.99 2.04-.6.88-1.22 1.75-2.2 1.77-.96.02-1.27-.57-2.37-.57s-1.45.55-2.36.59c-.95.04-1.67-.95-2.28-1.83-1.24-1.8-2.18-5.09-.91-7.31.63-1.1 1.76-1.8 2.98-1.82.93-.02 1.81.63 2.38.63.57 0 1.64-.78 2.76-.66.47.02 1.79.19 2.64 1.44-.07.04-1.58.92-1.57 2.8ZM14.56 6.98c.49-.59.82-1.4.73-2.21-.7.03-1.55.47-2.06 1.05-.45.51-.85 1.33-.74 2.12.78.06 1.58-.4 2.07-.96Z"/></svg>ماك</div>
+          <div class="dl-req">معالج <bdi>Apple</bdi> من <bdi>M1</bdi> أو أحدث، و<bdi>macOS 13.4</bdi> أو أحدث</div>
+          <a class="dl-btn" href="/get/mac">حمّل للماك</a>
+        </div>
+        <div class="dl-row" data-platform="win">
+          <div class="dl-name"><svg class="dl-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg>ويندوز</div>
+          <div class="dl-req"><bdi>Windows 10</bdi> أو <bdi>11</bdi>، نسخة <bdi>64-bit</bdi></div>
+          <a class="dl-btn" href="/get/win">حمّل للويندوز</a>
+        </div>
+        <div class="dl-row" data-platform="ios">
+          <div class="dl-name"><svg class="dl-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><path d="M12.9 6.6 7.6 15.8M11.1 6.6l5.9 10.2M5.6 14.4h7.2M15.6 14.4h2.8M7 16.8l-.5.9" fill="none" stroke="#fbfaf7" stroke-width="1.7" stroke-linecap="round"/></svg>آيفون</div>
+          <div class="dl-req">مجاني على <bdi>App Store</bdi></div>
+          <a class="dl-btn" href="https://apps.apple.com/app/id6842725294">حمّل للآيفون</a>
+        </div>
+        <div class="dl-row" data-platform="android">
+          <div class="dl-name"><svg class="dl-ic" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M2 17.5a10 10 0 0 1 20 0zM7.6 12.9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm8.8 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/><path d="M7.2 9.4 5.3 6.2M16.8 9.4l1.9-3.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>أندرويد</div>
+          <div class="dl-soon">قريبًا</div>
+        </div>
+      </div>
+      <div class="ply ply1" aria-hidden="true"></div>
+      <div class="ply ply2" aria-hidden="true"></div>
+      <div class="ply ply3" aria-hidden="true"></div>
+      <div class="ply ply4" aria-hidden="true"></div>
+      <div class="board-shadow" aria-hidden="true"></div>
+    </div>
+    <div class="install" id="install">
+      <details>
+        <summary>أول مرة تفتحه على الماك:</summary>
+        <ol>
+          <li>افتح ملف <bdi>.dmg</bdi> واسحب <bdi>Maqto</bdi> لفولدر <bdi>Applications</bdi>.</li>
+          <li>افتح <bdi>Maqto</bdi>. لو الماك قالك إنه مش قادر يتأكد من المطوّر، دوس <bdi>Done</bdi>.</li>
+          <li>ادخل <bdi>System Settings</bdi> وبعدها <bdi>Privacy &amp; Security</bdi>. انزل تحت ودوس <bdi>Open Anyway</bdi>. دي مرة واحدة بس.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>أول مرة تفتحه على الويندوز:</summary>
+        <ol>
+          <li>شغّل ملف <bdi>setup.exe</bdi>.</li>
+          <li>لو ظهرتلك رسالة <bdi>Windows protected your PC</bdi>، دوس <bdi>More info</bdi> وبعدها <bdi>Run anyway</bdi>.</li>
+          <li>اختار اللغة وكمّل التثبيت.</li>
+        </ol>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="claude">
+  <div class="wrap">
+    <div class="claude-top">
+      <div class="claude-text">
+        <h2>قولها،<br>وشوفها بتتعمل</h2>
+        <p class="lede"><bdi>Claude</bdi> بيشتغل على التايملاين بتاعك وإنت بتتفرج. بيقص ويضيف عناوين ويراجع الكادر، وأي خطوة تقدر ترجع فيها.</p>
+      </div>
+      <div class="claude-side">
+        <ol class="claude-steps">
+          <li>ثبّت <a href="https://claude.com/claude-code"><bdi>Claude Code</bdi></a> وسجّل دخول.</li>
+          <li>في ماكتو، دوس المساعد فوق.</li>
+          <li>اكتب اللي عايزه.</li>
+        </ol>
+        <p class="small">محتاج اشتراك <bdi>Claude Pro</bdi> أو أعلى. و<bdi>Claude</bdi> مش بيلمس غير المشروع المفتوح قدامك.</p>
+      </div>
+    </div>
+    <div class="claude-demo">
+      <div class="board">
+        <div class="board-face demo-face">
+          <div class="demo-requests">
+            <button type="button" data-edit="cut" aria-pressed="false">شيل السكتات</button>
+            <button type="button" data-edit="title" aria-pressed="false">حط عنوان في الأول</button>
+            <button type="button" data-edit="warm" aria-pressed="false">خلّي الألوان أدفى</button>
+          </div>
+          <p class="demo-answer" id="demo-answer" aria-live="polite">اختار طلب</p>
+          <div class="strip-zone">
+            <div class="rail" aria-hidden="true"></div>
+            <div id="demo-strip" aria-hidden="true"></div>
+          </div>
+        </div>
+        <div class="ply ply1" aria-hidden="true"></div>
+        <div class="ply ply2" aria-hidden="true"></div>
+        <div class="ply ply3" aria-hidden="true"></div>
+        <div class="ply ply4" aria-hidden="true"></div>
+        <div class="board-shadow" aria-hidden="true"></div>
+      </div>
+      <details class="terminal">
+        <summary>بتحب التيرمنال؟</summary>
+        <p>شغّل الأمر ده مرة واحدة، وبعدها افتح محادثة جديدة في <bdi>Claude Code</bdi> واذكر <bdi>Maqto</bdi> في طلبك.</p>
+        <div class="cmd">
+          <p class="cmd-label" id="cmd-label-mac">ماك</p>
+          <div class="cmd-row">
+            <code dir="ltr" aria-labelledby="cmd-label-mac">claude mcp add maqto -s user -- /Applications/Maqto.app/Contents/MacOS/maqto --mcp</code>
+            <button type="button" class="copy-btn">نسخ</button>
+          </div>
+        </div>
+        <div class="cmd">
+          <p class="cmd-label" id="cmd-label-win">ويندوز (PowerShell)</p>
+          <div class="cmd-row">
+            <code dir="ltr" aria-labelledby="cmd-label-win">claude mcp add maqto -s user -- &quot;$env:LOCALAPPDATA\Maqto\maqto.exe&quot; --mcp</code>
+            <button type="button" class="copy-btn">نسخ</button>
+          </div>
+        </div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="questions">
+  <div class="wrap q-grid">
+    <div class="q-head"><h2>أسئلة في محلها</h2></div>
+    <div class="q-list">
+      <details open>
+        <summary>هو مجاني بجد؟</summary>
+        <p>أيوه. من غير اشتراك ولا إعلانات ولا علامة مائية على فيديوهاتك.</p>
+      </details>
+      <details>
+        <summary>لازم يكون عندي نت؟</summary>
+        <p>مش للمونتاج ولا للتصدير. محتاجه للتحديثات، ومرة واحدة تنزّل موديل الكابشن، حوالي 550 ميجا.</p>
+      </details>
+      <details>
+        <summary>فيديوهاتي بتترفع في حتة؟</summary>
+        <p>لأ. ملفاتك والصوت والكابشن بيفضلوا على جهازك.</p>
+      </details>
+      <details>
+        <summary>بيشتغل على إيه؟</summary>
+        <p>ماك بمعالج <bdi>Apple</bdi> و<bdi>macOS 13.4</bdi> أو أحدث، وكمبيوتر <bdi>Windows 10</bdi> أو <bdi>11</bdi> نسخة <bdi>64-bit</bdi>، وآيفون.</p>
+      </details>
+      <details>
+        <summary>لازم Claude؟</summary>
+        <p>لأ. ماكتو محرر كامل من غيره. المساعد موجود لو حبيت، ومحتاج اشتراك <bdi>Claude Pro</bdi> أو أعلى.</p>
+      </details>
+      <details>
+        <summary>التحديثات بتنزل إزاي؟</summary>
+        <p>على الماك والويندوز، ماكتو بيشوف لما تفتحه وبيسألك الأول. وعلى الآيفون، التحديثات بتيجي من <bdi>App Store</bdi>.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<footer class="site-footer">
+  <img class="foot-logo" src="/studio/maqto-logo.svg" alt="Maqto">
+  <nav class="foot-links" aria-label="روابط">
+    <a href="https://github.com/moramadan91/maqto/releases">كل الإصدارات</a>
+    <a href="https://github.com/moramadan91/maqto">GitHub</a>
+    <a href="/privacy">الخصوصية</a>
+    <a href="/terms">الشروط</a>
+    <a href="/" lang="en">English</a>
+  </nav>
+</footer>
+<script type="module" src="/studio/main.js"></script>
+<script type="module" src="/studio/sections.js"></script>
+<script defer src="/_vercel/insights/script.js"></script>
+</body>
+</html>

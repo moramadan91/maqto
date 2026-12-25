@@ -41,6 +41,7 @@
   var en = lang === 'en';
   document.getElementById('msg').textContent = en ? 'Your download is starting\u2026 thanks for trying Maqto' : 'التحميل بدأ\u2026 شكراً إنك جرّبت ماكتو';
   document.getElementById('fb').textContent = en ? "If it doesn't start, click here" : 'لو التحميل ما بدأش، دوس هنا';
+  if (!en) document.getElementById('steps').href = '/ar/#install';
   document.getElementById('steps').textContent = en ? 'Install steps' : 'خطوات التثبيت';
   var FALLBACK = 'https://github.com/moramadan91/maqto/releases/latest', RE = /setup\.exe$/i;
   var url = FALLBACK;
