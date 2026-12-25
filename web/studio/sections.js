@@ -258,3 +258,20 @@ if (stripEl) {
   if ('ResizeObserver' in window) new ResizeObserver(relayout).observe(stripEl);
   addEventListener('resize', relayout);
 }
+
+// ---------- Direct downloads ----------
+// Chrome blocks a .dmg that a page starts by itself, so the click must land on the file. /get/* stays as the fallback.
+const FILES = { mac: /\.dmg$/i, win: /setup\.exe$/i };
+fetch('https://api.github.com/repos/moramadan91/maqto/releases/latest')
+  .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+  .then((rel) => {
+    for (const [os, re] of Object.entries(FILES)) {
+      const a = document.querySelector(`.dl-row[data-platform="${os}"] .dl-btn`);
+      const file = rel.assets.find((x) => re.test(x.name));
+      if (!a || !file) continue;
+      a.href = file.browser_download_url;
+      // Keeps the download count the /get pages gave us.
+      a.addEventListener('click', () => window.va?.('pageview', { path: `/get/${os}`, route: `/get/${os}` }));
+    }
+  })
+  .catch(() => {});
