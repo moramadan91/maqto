@@ -2346,6 +2346,7 @@ pub fn run() {
     #[cfg(all(desktop, feature = "dmg"))]
     let b = b.plugin(tauri_plugin_updater::Builder::new().build()).plugin(tauri_plugin_process::init());
     // Menu commands must work in every build (the MAS build has no updater): Quit and Cmd+Q go through here.
+    #[cfg(desktop)]
     let b = b
         .on_menu_event(|app, e| match e.id().as_ref() {
             "quit" => { let _ = app.emit("quit-requested", ()); }
